@@ -14,6 +14,7 @@ import type { VoiceGenerationProgress } from "./voice-longtext-generation";
 import { getVoiceParagraphContext } from "./voice-paragraph-context";
 import { VoiceParagraphResultSchema, type VoiceParagraphResult } from "./voice-paragraph-result";
 import { splitVoiceParagraph, type ParagraphAudioSegment } from "./voice-paragraph-split";
+import { resolveVoiceTextLanguage } from "./voice-language";
 import { getParagraphGroup } from "./speech-workspace";
 import type { VoiceRecognition } from "./voice-recognition";
 import { generateVoxCpm2, VoxCpm2Error } from "./voxcpm2-provider";
@@ -81,7 +82,8 @@ export async function generateVoiceParagraphCandidates(input: ParagraphGeneratio
       let failedClipId: string | undefined;
       let failureRecognition: VoiceRecognition | undefined;
       try {
-        cuts = await splitVoiceParagraph({ wav: take.wav, targets: group.map((clip) => ({ clipId: clip.id, text: clip.text })), config: input.config, signal,
+        cuts = await splitVoiceParagraph({ wav: take.wav, targets: group.map((clip) => ({ clipId: clip.id, text: clip.text })),
+          textLanguage: input.voiceOptions.textLanguage, config: input.config, signal,
           onProgress: (index, total) => { attemptedSentence = index; progress(15 + index / total * 70, `完整原音已保存，正在定位第 ${index + 1}/${total} 个短句的切分边界`); } },
         { analyze: dependencies.analyze, runtimeSession });
       } catch (error) {
@@ -110,6 +112,7 @@ export async function generateVoiceParagraphCandidates(input: ParagraphGeneratio
         ...segments.filter((segment) => segment.recognition?.contentComparison?.status === "different")
           .map((segment) => `「${segment.text}」识别文字有差异，请试听确认。`)];
       const provenance = { ...take.provenance, generationMode: "paragraph" as const, paragraph,
+        textLanguage: resolveVoiceTextLanguage(input.voiceOptions.textLanguage, paragraphContext.text),
         parameters: { ...take.provenance.parameters, groupCount: group.length, generationCalls: 1, normalization: "none", padding: "none", automaticQualityRetries: 0 } };
       const candidates: AudioCandidate[] = [];
       for (const clip of paragraph.checkStatus !== "review" ? group : group.filter((clip) => clip.id === input.clipId)) {

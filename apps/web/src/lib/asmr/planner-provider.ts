@@ -4,6 +4,8 @@ import {
   PlannerBriefSchema,
   PlannerDraftSchema,
   PlannerSectionSchema,
+  getPlannerDurationRange,
+  getPlannerSilentDurationLimit,
   getPlannerPerformanceBudget,
   estimatePlannerSpeechDuration,
   type PlannerBrief,
@@ -196,7 +198,7 @@ const PERFORMANCE_PACING_GUIDANCE = [
 
 function performanceFinalChecklist(brief: PlannerBrief, repair = false): string {
   const budget = getPlannerPerformanceBudget(brief);
-  const minimum = Math.ceil(brief.durationSeconds * 0.8), maximum = Math.floor(brief.durationSeconds * 1.2);
+  const { minimum, maximum } = getPlannerDurationRange(brief.durationSeconds);
   const soundLed = budget.speechSeconds < brief.durationSeconds * 0.25;
   const mixed = !budget.noSpeech && budget.nonSpeechSeconds > 0;
   const actionExample = usesCameraPantomime(brief.referenceTemplate)
@@ -209,7 +211,7 @@ function performanceFinalChecklist(brief: PlannerBrief, repair = false): string 
       "先在内部列出本主题真正需要的几项动作与试听，每项给合理时长并实际输出为silent；完成一次的动作只安排一次。随后分配完整交流。无需逐句交替：一次性操作按邀请→动作silent→完成后的回应；持续ASMR至少一处按邀请→仍在操作的silent→边持续操作边说话的speech。两者区分，不把所有交流都写成操作结束后的回应。",
       "持续动作跨段结构示例（只学边做边说，不复制台词或材料）：[{kind:'silent',purpose:'asmr',durationSeconds:8,text:'S1用指尖持续轻敲当前材料，最后仍在操作。',direction:'从既有持握位置开始轻敲，到本段最后一刻仍在轻敲，接着进入下一段。',soundSuggestions:'当前材料的轻敲声，节奏从容，持续到段落边界，没有收尾。'},{kind:'speech',purpose:'dialogue',text:'这个声音听起来很轻，我们就这样慢慢来，不用着急。',direction:'从上一段正在轻敲的状态接续，整句说话期间保持同一轻敲动作，最后一句说完才停住指尖。',soundSuggestions:'上一无台词段同一材料的轻敲声贯穿整句台词，保持原声位及节奏，随轻敲短暂停顿，说完收手才结束。'}]。不能把这里的speech改成手指停着、只持物、开头或末尾补两下；必须在说话主体期间仍在操作。一次性动作另按一次完成处理。",
     ] : []),
-    `总表演目标${brief.durationSeconds}秒，合格范围${minimum}至${maximum}秒。台词按max(2,ceil(非空白字符数/2.8+标点数×0.35))逐条估时；不得把片名、导演说明或声音描述算成台词。`,
+    `总表演目标${brief.durationSeconds}秒，建议范围${minimum}至${maximum}秒。台词按max(2,ceil(非空白字符数/2.8+标点数×0.35))逐条估时；不得把片名、导演说明或声音描述算成台词。`,
     budget.noSpeech ? "全程无台词，不添加speech；围绕当前主题发展有实质变化的声音内容，动作合理完成即结束，不反复执行一次性动作凑时间。"
       : soundLed ? `本次以声音为主，语言约${budget.speechSeconds}秒只是软偏好；保持少说话，用有效声音内容发展整体表演，不把等待或一次性动作拖长。`
       : repair ? "完整交流按上面的实际逐条估时与具体重写预算重写；不要再受最初语言比例限制。必须先补齐缺失的任务动作silent，并确定合理秒数，再核算剩余语言预算；缺失silent绝不代表动作时间为0。按指出的超额或不足删减或充实同一主题的自然交流，不把其余时间塞给silent；总时长超出时不能继续扩写台词。"
@@ -221,7 +223,7 @@ function performanceFinalChecklist(brief: PlannerBrief, repair = false): string 
     "按事件顺序再看一遍：发出动作邀请或说明准备做什么的台词在动作之前，动作后的确认说已经完成，不能做完后再说‘我来帮你做’；相邻unit的手部状态连续，不重复已经完成的动作。",
     ASMR_SOUND_SPATIAL_CREATION_CHECKLIST,
     ASMR_ACTION_CONTINUITY_CREATION_CHECKLIST,
-    "最后实际相加全部speech估时与silent秒数，达到上述范围后才返回完整JSON；不要返回一个时长不足的提纲。只返回脚本，不返回核对表。",
+    "最后相加全部speech估时与silent秒数，尽量贴近目标。始终返回有开头和收尾的完整脚本 JSON。",
   ].join("\n");
 }
 
@@ -232,11 +234,12 @@ function performancePrompts(request: Extract<PlannerRequest, { action: "generate
   const storyboardStyle = effectiveStoryboardStyle(request.brief);
   const brief = { ...creativeBrief, storyboardStyle };
   const budget = getPlannerPerformanceBudget(request.brief);
+  const { minimum, maximum } = getPlannerDurationRange(brief.durationSeconds);
   const speechUnits = budget.speechSeconds === 0 ? 0 : Math.max(1, Math.round(budget.speechSeconds / 9));
   const timing = [
     `目标约 ${brief.durationSeconds} 秒。自动创作预算：语言约 ${budget.speechSeconds} 秒，无台词表演约 ${budget.nonSpeechSeconds} 秒。`,
     `语言预算约 ${budget.spokenCharacters} 个非空白字符、${speechUnits} 个完整 speech 段作为起点，可按有效内容调整；比例不是硬配额。不要把一句拆成许多微小回应。`,
-    `预计总时长必须在 ${Math.ceil(brief.durationSeconds * 0.8)} 至 ${Math.floor(brief.durationSeconds * 1.2)} 秒内，尽量接近 ${brief.durationSeconds} 秒。逐段计算 speech=max(2,ceil(非空白字符数/2.8+标点数×0.35))秒，再加全部 silent.durationSeconds。pauseAfter 不另占时间。`,
+    `预计总时长建议在 ${minimum} 至 ${maximum} 秒内，尽量接近 ${brief.durationSeconds} 秒。逐段计算 speech=max(2,ceil(非空白字符数/2.8+标点数×0.35))秒，再加全部 silent.durationSeconds。pauseAfter 不另占时间。`,
   ].join("\n");
   const template = referenceTemplate ? {
     title: referenceTemplate.title, summary: referenceTemplate.summary,
@@ -396,7 +399,7 @@ function rewritePrompts(request: Extract<PlannerRequest, { action: "rewrite" }>,
     ? `\n本次参考模板（创作素材，原片时间仅供结构参考）：${JSON.stringify(creativeTemplateContext(referenceTemplate))}` : "") }];
 }
 
-function performanceOutputProblems(value: unknown, brief: PlannerBrief): string[] {
+function performanceOutputProblems(value: unknown, brief: PlannerBrief, schemaIsValid: boolean): string[] {
   if (!value || typeof value !== "object") return [];
   const object = value as Record<string, unknown>, units: { value: Record<string, unknown>; path: string }[] = [];
   if (Array.isArray(object.groups)) {
@@ -410,6 +413,7 @@ function performanceOutputProblems(value: unknown, brief: PlannerBrief): string[
   }
   if (!units.length) return [];
   const problems: string[] = [], budget = getPlannerPerformanceBudget(brief);
+  const timingNotes: string[] = [];
   if (object.performanceVersion !== 1 || units.some(({ value: unit }) => !["speech", "silent"].includes(String(unit.kind)) || !["dialogue", "asmr", "transition", "interaction"].includes(String(unit.purpose)))) {
     problems.push("需要performanceVersion:1，每个unit都明确kind和purpose，不能退回只有台词的旧结构。");
   }
@@ -430,17 +434,22 @@ function performanceOutputProblems(value: unknown, brief: PlannerBrief): string[
         problems.push(`${path}.durationSeconds需要有效的正数计划秒数；新生成不超过15秒，并遵守用途上限。`); canEstimate = false;
       } else {
         nonSpeechSeconds += unit.durationSeconds;
-        const maximum = unit.purpose === "transition" ? 10 : unit.purpose === "interaction" ? 5 : 15;
-        if (unit.durationSeconds > maximum) problems.push(`${path}.durationSeconds为${unit.durationSeconds}秒，新生成${String(unit.purpose)}段最多${maximum}秒；按真实动作重新设计合理时长，不能把同一个动作改名分段或反复执行来凑时长。`);
+        const maximum = getPlannerSilentDurationLimit(unit.purpose);
+        if (unit.durationSeconds > maximum) timingNotes.push(`${path}.durationSeconds为${unit.durationSeconds}秒，新生成${String(unit.purpose)}段建议最多${maximum}秒；按真实动作重新设计合理时长，不能把同一个动作改名分段或反复执行来凑时长。`);
       }
     } else if (unit.kind === "speech" && typeof unit.text === "string" && unit.text.trim()) {
       const estimatedSeconds = estimatePlannerSpeechDuration(unit.text);
       speechSeconds += estimatedSeconds;
-      if (estimatedSeconds > 15) problems.push(`${path}.text预计${estimatedSeconds}秒，单条新台词最多预计15秒、通常6至12秒；在完整意思或自然话题边界改写分段，不能截断一句话。`);
+      if (estimatedSeconds > 15) timingNotes.push(`${path}.text预计${estimatedSeconds}秒，单条新台词建议最多预计15秒、通常6至12秒；在完整意思或自然话题边界改写分段，不能截断一句话。`);
     }
     else canEstimate = false;
   }
-  const totalSeconds = speechSeconds + nonSpeechSeconds, minimum = brief.durationSeconds * 0.8, maximum = brief.durationSeconds * 1.2;
+  // Timing can guide a repair already needed for content or shape. By itself
+  // it never requests a second completion or withholds a usable draft.
+  if (schemaIsValid && !problems.length) return [];
+  problems.push(...timingNotes);
+  const totalSeconds = speechSeconds + nonSpeechSeconds;
+  const { minimum, maximum } = getPlannerDurationRange(brief.durationSeconds);
   if (canEstimate && (totalSeconds < minimum || totalSeconds > maximum)) {
     problems.push(`表演时间预算不符：台词估计${speechSeconds}秒，无台词合计${nonSpeechSeconds}秒，总计${totalSeconds}秒；目标${brief.durationSeconds}秒，允许${minimum}至${maximum}秒。请${totalSeconds > maximum ? "减少支线、重复等待与重复声音操作" : budget.noSpeech ? "补充当前主题中有实质变化的声音内容" : "充实当前主题的完整自然交流或有实质变化的声音内容"}约${Math.round(Math.abs(totalSeconds - brief.durationSeconds))}秒。逐项相加复核，但不得把时间差额硬塞给少数silent段，不延长或重复一个简单动作；遵守每段时长上限，不机械缩放所有durationSeconds，不新编支线。`);
     if (totalSeconds > maximum && speechSeconds > 0 && nonSpeechSeconds < maximum && budget.speechSeconds >= brief.durationSeconds * 0.25) {
@@ -458,7 +467,7 @@ function performanceOutputProblems(value: unknown, brief: PlannerBrief): string[
         // Use at most the permitted duration of each existing action as a planning
         // baseline. This is feedback for a complete rewrite, never a draft mutation.
         const reasonableSilentSeconds = units.filter(({ value: unit }) => unit.kind === "silent")
-          .reduce((sum, { value: unit }) => sum + Math.min(Number(unit.durationSeconds), unit.purpose === "transition" ? 10 : unit.purpose === "interaction" ? 5 : 15), 0);
+          .reduce((sum, { value: unit }) => sum + Math.min(Number(unit.durationSeconds), getPlannerSilentDurationLimit(unit.purpose)), 0);
         const languageTarget = Math.max(0, Math.round(brief.durationSeconds - reasonableSilentSeconds));
         const languageMinimum = Math.max(0, Math.ceil(minimum - reasonableSilentSeconds));
         problems.push(`具体重写预算：现有无台词合计${nonSpeechSeconds}秒，按各用途上限计算最多保留约${reasonableSilentSeconds}秒作为起点；若保留这些合理动作，台词应合计约${languageTarget}秒，至少${languageMinimum}秒才能达标。建议把当前交流组织为约${Math.max(1, Math.ceil(languageTarget / 12))}至${Math.max(1, Math.ceil(languageTarget / 8))}个完整speech段，每段8至12秒（仍不超过15秒），而不是保留现有短句后补等待。需要增加的是完整交流内容，不能仅增加估时数字、延长动作或复制台词。若缩短无台词动作，应相应增加自然交流；模板语言比例此时不作为上限。`);
@@ -477,19 +486,13 @@ function parseOutput(text: string, schema: typeof PlannerDraftSchema | typeof Pl
   } catch {
     throw new InvalidPlannerOutput("回复不是合法 JSON。");
   }
-  const parsed = schema.safeParse(value);
-  const performanceProblems = brief ? performanceOutputProblems(value, brief) : [];
+  const requestedShape = schema.safeParse(value);
+  // Some providers return the supported flat draft instead of compact groups.
+  const parsed = !requestedShape.success && schema === PlannerGeneratedDraftSchema ? PlannerDraftSchema.safeParse(value) : requestedShape;
+  const performanceProblems = brief ? performanceOutputProblems(value, brief, parsed.success) : [];
   if (!parsed.success) {
-    // Tolerate a provider still returning the previously supported flat shape;
-    // the requested generation schema itself is compact, avoiding token bloat.
-    if (schema === PlannerGeneratedDraftSchema) {
-      const legacy = PlannerDraftSchema.safeParse(value);
-      if (legacy.success) {
-        if (performanceProblems.length) throw new InvalidPlannerOutput(performanceProblems.join("\n"));
-        return legacy.data;
-      }
-    }
-    const paths = parsed.error.issues.slice(0, 8).map((issue) => `${issue.path.join(".") || "root"}: ${issue.code}`).join("；");
+    const issues = (requestedShape.error ?? parsed.error).issues;
+    const paths = issues.slice(0, 8).map((issue) => `${issue.path.join(".") || "root"}: ${issue.code}`).join("；");
     throw new InvalidPlannerOutput([`结构校验失败：${paths}`, ...performanceProblems].join("\n"));
   }
   if (performanceProblems.length) throw new InvalidPlannerOutput(performanceProblems.join("\n"));
@@ -696,10 +699,7 @@ export async function runPlanner(
       } catch (error) {
         if (!(error instanceof InvalidPlannerOutput)) throw error;
         if (attempt === 1) {
-          const timing = error.message.match(/^表演时间预算不符：([^。\n]+)。/u)?.[1];
-          throw new PlannerError(502, timing
-            ? `模型文案时长仍不符合要求（${timing}），自动修复未成功。请重试或调整目标时长。`
-            : "模型文案结构不正确，自动修复后仍未通过校验。请重试或调整主题。");
+          throw new PlannerError(502, "模型文案结构不正确，自动修复后仍未通过校验。请重试或调整主题。");
         }
         if (content) messages.push({ role: "assistant", content });
         messages.push({

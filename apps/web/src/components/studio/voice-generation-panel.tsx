@@ -229,6 +229,7 @@ function CandidateDetails({ candidate, candidateNumber, referenceLabel, regenera
     ["音频", `${candidate.wav.sampleRate / 1000} kHz · ${candidate.wav.channels === 1 ? "单声道" : "双声道"} · ${candidate.wav.bitsPerSample} bit`],
     ...Object.entries(provenance.parameters).map(([key, value]): [string, string] => [key, String(value)]),
   ];
+  if (provenance.forcedSegmentation) rows.push(["切分依据", provenance.forcedSegmentation.method === "asr_word_forced" ? "日语识别词边界（待试听）" : "中文语音对齐（待试听）"]);
   if (provenance.longText) {
     const { groups, joins, analysisProvider, analysisModel } = provenance.longText;
     const providerLabel = analysisProvider === "local" ? "本地" : analysisProvider === "api" ? "外部 API" : analysisProvider;
@@ -338,6 +339,7 @@ export function VoiceGenerationPanel({
       generationMode: isParagraph ? "paragraph" : next.id === "voxcpm2" ? selectedClip.type === "voice" && selectedClip.semantic_unit ? "long_text"
         : options.generationMode === "paragraph" ? "clip" : options.generationMode : "clip",
       ...(next.id === "voxcpm2" && options.analysisProvider ? { analysisProvider: options.analysisProvider } : {}),
+      ...(options.textLanguage ? { textLanguage: options.textLanguage } : {}),
     });
   }
 
@@ -488,6 +490,19 @@ export function VoiceGenerationPanel({
           {isVox && reference?.generationDefaults ? <p aria-label="当前参考参数" className="break-words text-xs leading-5 text-studio-muted sm:col-span-2">
             CFG {reference.generationDefaults.cfg} · {reference.generationDefaults.timesteps} 步 · 固定 Seed {reference.generationDefaults.seed}
           </p> : null}
+          {isVox ? <label className="block min-w-0 space-y-1.5 text-xs text-studio-muted">
+            <span>台词语言</span>
+            <select aria-label="台词语言" className={fieldClass} value={options.textLanguage ?? "auto"} disabled={settingsDisabled || !provider?.available} onChange={(event) => {
+              const language = event.target.value;
+              if (!settingsDisabled && provider?.available && (language === "auto" || language === "zh" || language === "ja")) {
+                onOptionsChange({ ...options, textLanguage: language });
+              }
+            }}>
+              <option value="auto">自动识别</option>
+              <option value="zh">中文</option>
+              <option value="ja">日语</option>
+            </select>
+          </label> : null}
           {isVox && !isParagraph ? <label className="block min-w-0 space-y-1.5 text-xs text-studio-muted">
             <span>生成方式</span>
             <select aria-label="生成方式" className={fieldClass} value={options.generationMode} disabled={settingsDisabled || !provider?.available} onChange={(event) => changeGenerationMode(event.target.value)}>

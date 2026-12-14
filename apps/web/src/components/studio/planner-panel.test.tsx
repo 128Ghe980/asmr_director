@@ -107,6 +107,34 @@ afterEach(() => {
 });
 
 describe("PlannerPanel interaction with simulated provider responses", () => {
+  it.each([
+    { count: 4, seconds: 11, estimate: 44, adjustment: 15, boundary: 48, direction: "偏短" },
+    { count: 6, seconds: 13, estimate: 78, adjustment: 7, boundary: 72, direction: "偏长" },
+  ])("lets the user read and adopt a $direction draft or edit it into the target range", async ({ count, seconds, estimate, adjustment, boundary, direction }) => {
+    const base = makeDraft();
+    const draft: PlannerDraft = { ...base, performanceVersion: 1, sections: Array.from({ length: count }, (_, index) => ({
+      ...base.sections[0], id: `silent_${index}`, kind: "silent", purpose: "asmr", durationSeconds: seconds,
+      text: "交替轻敲书脊两侧，手指离开时留一点间隔。",
+    })) };
+    const api = mockPlannerApi();
+    api.respond(Response.json({ draft }));
+    const { onAdopt } = await mountPanel();
+    fireEvent.change(control("今日主题"), { target: { value: "全程无台词的书本敲击" } });
+    fireEvent.change(control("目标时长"), { target: { value: "60" } });
+    fireEvent.click(screen.getByRole("button", { name: "生成表演脚本" }));
+    await screen.findByLabelText("第 1 段无台词内容");
+    fireEvent.change(control("目标时长"), { target: { value: "300" } });
+    expect(screen.getByText(new RegExp(`全片预计 ${estimate} 秒.*目标 60 秒`))).toBeTruthy();
+    expect(screen.getByText(new RegExp(direction))).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "采用并创建工程" }));
+    expect(onAdopt.mock.calls[0][1]).toEqual(draft);
+
+    fireEvent.focus(control("第 1 段无台词内容"));
+    fireEvent.change(control("第 1 段无台词时长"), { target: { value: String(adjustment) } });
+    expect(screen.getByText(new RegExp(`全片预计 ${boundary} 秒.*目标 60 秒`))).toBeTruthy();
+    expect(screen.queryByText(new RegExp(direction))).toBeNull();
+  });
+
   it("edits a generated mixed performance without turning the nonspoken section into dialogue", async () => {
     const draft: PlannerDraft = { ...makeDraft(), performanceVersion: 1, segmentation: "semantic" };
     draft.sections.splice(1, 0, { ...draft.sections[0], id: "listen_to_book", kind: "silent", purpose: "asmr",
@@ -119,11 +147,13 @@ describe("PlannerPanel interaction with simulated provider responses", () => {
     await screen.findByLabelText("第 2 段无台词内容");
     expect(screen.getByText(/3 条台词.*1 个无台词段/)).toBeTruthy();
     expect(screen.getByText(/无台词 20 秒/)).toBeTruthy();
+    expect(screen.getByText("建议 15 秒以内")).toBeTruthy();
     fireEvent.focus(control("第 2 段无台词内容"));
     expect((screen.getByRole("button", { name: "拆分第 2 段" }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole("button", { name: "合并第 2 段与下一段" }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(control("第 2 段无台词时长"), { target: { value: "25" } });
     fireEvent.change(control("第 2 段用途"), { target: { value: "transition" } });
+    expect(screen.getByText("建议 10 秒以内")).toBeTruthy();
     fireEvent.change(control("第 2 段无台词内容"), { target: { value: "轻轻把书放回原位，再回看听者。" } });
     fireEvent.click(screen.getByRole("button", { name: "下移第 2 段" }));
     expect(control("第 3 段无台词内容").value).toBe("轻轻把书放回原位，再回看听者。");
@@ -180,6 +210,7 @@ describe("PlannerPanel interaction with simulated provider responses", () => {
     mockPlannerApi();
     const { onAdopt } = await mountPanel();
     expect(control("第 1 段台词").value).toBe(legacy.sections[0].text);
+    expect(screen.getByText(/台词预计 \d+ 秒 · 建议 15 秒以内/)).toBeTruthy();
     expect(screen.queryByLabelText("第 4 段台词")).toBeNull();
     fireEvent.click(screen.getByText("文案操作"));
     fireEvent.click(screen.getByRole("button", { name: "按语义整理短句" }));

@@ -735,7 +735,7 @@ export function StudioApp({ project }: StudioAppProps) {
       if (!parsed.success || parsed.data.projectId !== run.projectId || parsed.data.clipId !== run.clipId || parsed.data.status !== "ready"
           || parsed.data.sourceFingerprint !== sourceFingerprint || parsed.data.candidateId === candidate.candidateId
           || voiceCandidates.some((item) => item.candidateId === parsed.data.candidateId)
-          || forced?.method !== "ctc_forced" || forced.sourceCandidateId !== candidate.candidateId
+          || !forced || !["ctc_forced", "asr_word_forced"].includes(forced.method) || forced.sourceCandidateId !== candidate.candidateId
           || (paragraphForce ? parsed.data.provenance.generationMode !== "paragraph" || resultParagraph?.checkStatus !== "passed"
             || JSON.stringify(resultParagraph.sourceAsset) !== JSON.stringify(candidate.provenance.paragraph?.sourceAsset)
             || resultParagraph.text !== paragraphContext?.text
@@ -1359,7 +1359,9 @@ export function StudioApp({ project }: StudioAppProps) {
     if (referenceImportBusyRef.current || voiceBusy || candidate.clipId !== selectedClip?.id || candidate.projectId !== editableProject.project_id) return;
     const options: VoiceGenerationOptions = { provider: "voxcpm2", generationMode: "long_text",
       voicePackId: candidate.provenance.voicePackId, referenceMode: candidate.provenance.referenceMode,
-      analysisProvider: voiceOptions.analysisProvider ?? "local" };
+      analysisProvider: voiceOptions.analysisProvider ?? "local",
+      ...((candidate.provenance.textLanguage ?? voiceOptions.textLanguage)
+        ? { textLanguage: candidate.provenance.textLanguage ?? voiceOptions.textLanguage } : {}) };
     handleVoiceOptionsChange(options);
     startSelectedClipGeneration(options, { candidateId: candidate.candidateId, groupIndex });
   }

@@ -18,6 +18,7 @@ export const AudioCandidateProvenanceSchema = z.object({
   voicePackId: VoiceGenerationOptionsSchema.shape.voicePackId,
   referenceMode: VoiceReferenceModeSchema,
   generationMode: z.enum(["clip", "long_text", "paragraph"]),
+  textLanguage: z.enum(["zh", "ja"]).optional(),
   parameters: z.record(z.string(), ScalarSchema),
   runtimeVersion: z.string().min(1).optional(),
   modelIdentity: z.string().min(1).optional(),
@@ -40,7 +41,7 @@ export const AudioCandidateProvenanceSchema = z.object({
       if (!paragraph || paragraph.checkStatus !== "passed" || forced.alignments.length !== 1
         || alignment.groupIndex !== 0 || alignment.sourceAssetId !== paragraph.sourceAsset.assetId
         || Math.abs(alignment.sourceFrames / 48_000 - paragraph.sourceAsset.duration) > 1 / 48_000
-        || (alignment.method === "ctc_forced" && alignment.mode !== "paragraph")
+        || (alignment.method !== "whole_recording" && alignment.mode !== "paragraph")
         || alignment.cutFrames.length !== paragraph.segments.length - 1
         || paragraph.segments.some((segment, index) => Math.round(segment.cutEndSeconds * 48_000)
           !== (alignment.cutFrames[index] ?? alignment.sourceFrames))) issue("Forced paragraph evidence must bind its complete original PCM partition");
@@ -50,7 +51,7 @@ export const AudioCandidateProvenanceSchema = z.object({
         const group = groups[alignment.groupIndex];
         const endpoint = alignment.method === "whole_recording" ? alignment.sourceFrames : alignment.cutFrames[0];
         return !group || group.checkStatus !== "passed" || group.segmentationMethod !== alignment.method
-          || (alignment.method === "ctc_forced" && alignment.mode !== "prefix")
+          || (alignment.method !== "whole_recording" && alignment.mode !== "prefix")
           || group.cutStartSeconds !== 0 || Math.abs(group.cutEndSeconds * 48_000 - endpoint) > 1
           || Math.abs(group.asset.duration * 48_000 - endpoint) > 1;
       }) || groups.some(group => group.segmentationMethod && !forced.alignments.some(alignment => alignment.groupIndex === group.index))) {

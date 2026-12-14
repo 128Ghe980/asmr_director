@@ -6,6 +6,7 @@ from pathlib import Path
 import unittest
 import sys
 import tempfile
+from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.dont_write_bytecode = True
@@ -2169,6 +2170,58 @@ class CuttingOnlyTests(unittest.TestCase):
         _, result = self.analyze(source=("进来坐炉子边暖和擦擦脸吧", words), clauses=["进来坐，", "炉子边暖和。"])
         self.assertEqual(result["internalPausesMs"], [100])
         self.assertEqual(result["boundaryOnly"]["internalPausePositions"], [0])
+
+
+class JapaneseLanguageTests(unittest.TestCase):
+    def test_inference_and_normalization_preserve_japanese_kanji(self):
+        self.assertEqual(helper.infer_language("大丈夫", "ゆっくり休んでください。"), "ja")
+        self.assertEqual(helper.infer_language("ｶﾀｶﾅ"), "ja")
+        self.assertEqual(helper.infer_language("慢慢放鬆。"), "zh")
+        self.assertEqual(helper.normalize("気持ち・綺麗・地・得・ガラス・ﾃｨｰ", "ja"), "気持ち綺麗地得ガラスティー")
+        self.assertEqual(helper.normalize("慢慢放鬆，輕輕地。"), "慢慢放松轻轻的")
+
+    def model(self, calls, target="少し休みましょう", following="お茶は温かいです"):
+        words = [SimpleNamespace(word=target, start=.2, end=.6)]
+        if following:
+            words.append(SimpleNamespace(word=following, start=1.1, end=1.5))
+        def transcribe(_samples, **options):
+            calls.append(options["language"])
+            return iter([SimpleNamespace(text=target + following, words=words)]), None
+        return SimpleNamespace(transcribe=transcribe)
+
+    def test_japanese_prefix_uses_japanese_asr_and_preserves_source_pcm(self):
+        audio = np.concatenate([np.zeros(9600), tone(.4), np.zeros(24000), tone(.4), np.zeros(9600)])
+        calls = []
+        processed, result = helper.analyze(self.model(calls), audio, "少し休みましょう。", "お茶は温かいです。",
+            ["少し休みましょう。"], cutting_only=True)
+        self.assertEqual(calls, ["ja"])
+        self.assertEqual(result["recognition"]["targetTranscript"], "少し休みましょう")
+        self.assertEqual(result["boundaryOnly"]["targetEndWordIndex"], 0)
+        self.assertTrue(np.array_equal(processed, audio[:round(result["cutEndSeconds"] * helper.RATE)]))
+        self.assertLess(len(processed), len(audio))
+
+    def test_reused_model_switches_language_and_retains_whole_recordings(self):
+        audio, calls = tone(1.8), []
+        model = self.model(calls, following="")
+        for expected, language in [("大丈夫。", "ja"), ("慢慢放松。", None), ("休んでください。", None)]:
+            processed, result = helper.analyze(model, audio, expected, "", [expected], cutting_only=True, language=language)
+            self.assertTrue(np.array_equal(processed, audio))
+            self.assertEqual(result["boundaryOnly"]["method"], "whole_recording")
+        self.assertEqual(calls, ["ja", "zh", "ja"])
+        self.assertEqual(helper._LANGUAGE.get(), "zh")
+
+    def test_failed_request_does_not_leak_language_and_japanese_cannot_use_pinyin(self):
+        with patch.object(helper, "_analyze_cutting_only", side_effect=helper.UnsafeGroup("boundary_unlocatable")):
+            with self.assertRaises(helper.UnsafeGroup):
+                helper.analyze(None, tone(1), "大丈夫", "", ["大丈夫"], cutting_only=True, language="ja")
+        self.assertEqual(helper._LANGUAGE.get(), "zh")
+        token = helper._LANGUAGE.set("ja")
+        try:
+            with patch.object(helper, "_lazy_pinyin", side_effect=AssertionError("Chinese phonetics cannot run for Japanese")):
+                with self.assertRaises(helper.UnsafeGroup):
+                    helper.phonetic_comparison("回来了外面是不是很冷", "回来啦外面是不是很冷", "回来了外面是不是很冷", None)
+        finally:
+            helper._LANGUAGE.reset(token)
 
 
 if __name__ == "__main__":

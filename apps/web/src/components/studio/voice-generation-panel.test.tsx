@@ -153,6 +153,23 @@ afterEach(() => {
 });
 
 describe("voice generation panel", () => {
+  it("lets users select Japanese text independently of the reference and preserves the choice across references", () => {
+    const input = props({ options: { ...options, provider: "voxcpm2", voicePackId: "soft_zh" } });
+    const view = render(<VoiceGenerationPanel {...input} />);
+    expect(control("台词语言").value).toBe("auto");
+    fireEvent.change(control("台词语言"), { target: { value: "ja" } });
+    const japaneseOptions = { ...input.options, textLanguage: "ja" as const };
+    expect(input.onOptionsChange).toHaveBeenLastCalledWith(japaneseOptions);
+    view.rerender(<VoiceGenerationPanel {...input} options={japaneseOptions} />);
+    expect(control("台词语言").value).toBe("ja");
+    fireEvent.change(control("参考声音"), { target: { value: "normal_zh" } });
+    expect(input.onOptionsChange).toHaveBeenLastCalledWith({ ...japaneseOptions, voicePackId: "normal_zh", referenceMode: "reference_only" });
+    view.rerender(<VoiceGenerationPanel {...input} options={japaneseOptions} busy />);
+    expect(control("台词语言").disabled).toBe(true);
+    fireEvent.change(control("台词语言"), { target: { value: "zh" } });
+    expect(input.onOptionsChange).toHaveBeenCalledTimes(2);
+  });
+
   it("offers normal adoption after cutting-only slices despite ASR word differences without extra text confirmation", () => {
     const { take, context, clip } = cuttingOnlyParagraphCandidate();
     const input = props({ selectedClip: clip, candidates: [take], onConfirmText: vi.fn(), onRecheck: vi.fn(),

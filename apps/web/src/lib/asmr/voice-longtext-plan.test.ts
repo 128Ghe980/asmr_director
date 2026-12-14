@@ -9,6 +9,7 @@ import {
   splitVoiceClauses,
   validateVoiceLongTextAnalysis,
   VOICE_CONTINUATION_CLAUSES,
+  VOICE_JAPANESE_CONTINUATION_CLAUSES,
   type VoiceLongTextPlan,
   type VoicePauseClass,
 } from "./voice-longtext-plan";
@@ -30,6 +31,17 @@ function acceptedPlan(): VoiceLongTextPlan {
 }
 
 describe("long-text source planning", () => {
+  it("pads Japanese short windows in Japanese, including explicitly selected kanji-only text", () => {
+    const context = { version: 2 as const, followingClauses: [], isFinal: true };
+    for (const [text, language] of [["少し休みましょう。", undefined], ["大丈夫。", "ja"]] as const) {
+      const [input] = buildLongTextInputs(createSemanticVoiceLongTextPlan(text, context), context, language);
+      expect(input.expectedText).toBe(text);
+      expect(input.followingText).toBe(VOICE_JAPANESE_CONTINUATION_CLAUSES[0]);
+      expect(input.paddingClauses.length).toBeGreaterThan(0);
+      expect(input.paddingClauses.every(clause => VOICE_JAPANESE_CONTINUATION_CLAUSES.includes(clause as typeof VOICE_JAPANESE_CONTINUATION_CLAUSES[number]))).toBe(true);
+      expect(input.text).not.toContain(VOICE_CONTINUATION_CLAUSES[0]);
+    }
+  });
   it("preserves exact text coverage, whitespace and closing quotes while respecting numeric separators", () => {
     const text = "现在是12:30，温度是3.14，数字1,000。\n她说：“你好。”  慢慢休息……晚安！";
     const clauses = splitVoiceClauses(text);

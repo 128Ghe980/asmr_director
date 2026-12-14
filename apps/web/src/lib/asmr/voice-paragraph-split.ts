@@ -3,6 +3,7 @@ import { decodePcmWav } from "./pcm-audio";
 import { analyzeVoiceGroup, assertCuttingOnlyVoiceAnalysis, VoiceGroupAnalysisError } from "./voice-group-analysis";
 import type { ShortSentenceReview, VoiceRecognition } from "./voice-recognition";
 import type { VoxCpm2RuntimeSession } from "./voxcpm2-runtime-session";
+import { resolveVoiceTextLanguage, type VoiceTextLanguageOption } from "./voice-language";
 
 const unsafe = (recognition?: VoiceRecognition, code = "unsafe_paragraph_boundary") => new VoiceGroupAnalysisError(
   "未能确认整段中每句的安全切分位置；完整原音已保留，请试听。", 422, code, recognition);
@@ -52,6 +53,7 @@ export type ParagraphAudioSegment = {
  */
 export async function splitVoiceParagraph(input: {
   wav: Uint8Array; targets: { clipId: string; text: string }[]; config: LocalRuntimeConfig; signal?: AbortSignal;
+  textLanguage?: VoiceTextLanguageOption;
   onProgress?: (index: number, total: number) => void;
 }, dependencies: { analyze?: typeof analyzeVoiceGroup; runtimeSession?: VoxCpm2RuntimeSession } = {}): Promise<ParagraphAudioSegment[]> {
   input.signal?.throwIfAborted();
@@ -68,6 +70,7 @@ export async function splitVoiceParagraph(input: {
     const followingText = input.targets.slice(index + 1).map((target) => target.text).join("");
     const remainder = sliceParagraphPcmWav(input.wav, cursor, frames);
     const analysis = await (dependencies.analyze ?? analyzeVoiceGroup)({ wav: remainder, expectedText: target.text,
+      language: resolveVoiceTextLanguage(input.textLanguage, ...input.targets.map(item => item.text)),
       requireTwoSided: true,
       ...(followingText ? { followingText } : {}), clauses: [target.text], config: input.config, signal: input.signal },
     // Paragraph splitting is fully local; do not invoke the optional semantic

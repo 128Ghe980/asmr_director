@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 import { getLocalRuntimeConfig } from "./local-runtime-config";
 import { decodePcmWav, writePcm16Wav } from "./pcm-audio";
 import { getVoiceProviderCatalog } from "./voice-provider-catalog";
+import { loadVoxCpm2Profile } from "./voxcpm2-profile";
 import { importVoiceReference, MAX_VOICE_REFERENCE_BYTES, readVoiceReferenceAudio, type VoiceReferenceImportInput, type VoiceReferenceSpawn } from "./voice-reference-import";
 
 const fileSystem = vi.hoisted(() => ({ failLockCleanup: false }));
@@ -62,6 +63,7 @@ describe("user reference audio import", () => {
     const profile = JSON.parse(await readFile(f.manifestPath, "utf8"));
     expect(profile.references[0]).toEqual(f.reference); expect(profile.defaultReferenceId).toBe("old"); expect(profile.customProfile).toEqual({ untouched: true });
     expect(profile.references[1]).toMatchObject({ id: imported.id, promptTextPath: null, licenseStatus: "user_confirmed", durationSeconds: 2 });
+    expect(profile.references[1]).not.toHaveProperty("language");
     const directory = path.join(f.config.voiceReferenceRoot!, imported.id);
     expect(await readFile(path.join(directory, "source.mp3"))).toEqual(Buffer.from(f.input.bytes));
     const metadata = JSON.parse(await readFile(path.join(directory, "provenance.json"), "utf8"));
@@ -85,6 +87,25 @@ describe("user reference audio import", () => {
     const imported = await importVoiceReference({ ...f.input, promptText: "你好。请坐！" }, nativeFixture());
     expect(imported.referenceModes).toEqual(["reference_only", "with_reference_text"]);
     expect(await readFile(path.join(f.config.voiceReferenceRoot!, imported.id, "reference.txt"), "utf8")).toBe("你好。请坐！\n");
+  });
+
+  it.each([
+    { language: "zh" as const, promptText: "你好。请坐！" },
+    { language: "ja" as const, promptText: "お帰り。ゆっくり休んでね！" },
+  ])("persists $language with the reference and exposes it after reloading the catalog", async ({ language, promptText }) => {
+    const f = await fixture();
+    const imported = await importVoiceReference({ ...f.input, language, promptText }, nativeFixture());
+    const profile = JSON.parse(await readFile(f.manifestPath, "utf8"));
+    const directory = path.join(f.config.voiceReferenceRoot!, imported.id);
+    expect(profile.references[1]).toMatchObject({ id: imported.id, language });
+    expect(JSON.parse(await readFile(path.join(directory, "provenance.json"), "utf8"))).toMatchObject({ language, status: "imported" });
+    expect(await readFile(path.join(directory, "reference.txt"), "utf8")).toBe(promptText + "\n");
+    expect(imported.language).toBe(language);
+    const catalog = await getVoiceProviderCatalog(f.config);
+    expect(catalog.providers[1].references[1]).toEqual(imported);
+    if (language === "ja") {
+      expect((await loadVoxCpm2Profile(f.manifestPath)).references[1].promptText).toBe(promptText);
+    }
   });
 
   it("treats punctuation-only optional text as reference-only without inventing transcript", async () => {
@@ -176,5 +197,12 @@ describe("user reference audio import", () => {
     expect(await readVoiceReferenceAudio("old", f.config)).toEqual(wav());
     await writeFile(path.join(f.root, "old.wav"), "private-corrupt-source");
     await expect(readVoiceReferenceAudio("old", f.config)).rejects.not.toThrow("private-corrupt");
+  });
+
+  it("rejects unsupported reference languages before converting or publishing", async () => {
+    const f = await fixture(), native = nativeFixture();
+    await expect(importVoiceReference({ ...f.input, language: "invalid" as VoiceReferenceImportInput["language"] }, native)).rejects.toMatchObject({ statusCode: 400 });
+    expect(native.spawnImpl).not.toHaveBeenCalled();
+    expect(await readFile(f.manifestPath, "utf8")).toBe(f.original);
   });
 });

@@ -19,6 +19,8 @@ import { paragraphPcmFrames } from "./voice-paragraph-split";
 import { ensureSpeechWorkspaces, switchSpeechWorkspace } from "./speech-workspace";
 import { buildLongTextInputs } from "./voice-longtext-plan";
 import { getVoiceGenerationContext } from "./voice-generation-context";
+import { canForceSplitVoiceCandidate } from "./voice-candidate-auto-split";
+import { selectAsrWordCut } from "./voice-forced-word-timing";
 
 const roots: string[] = [], runId = "11111111-2222-4333-8444-555555555555";
 const sha = (value: Uint8Array | string) => createHash("sha256").update(value).digest("hex");
@@ -45,9 +47,9 @@ async function base() {
   const forceAlign = vi.fn<typeof forceAlignVoiceAudio>(async input => aligned(input));
   return { root, config, project, clips, forceAlign, workRoot: path.join(root, "voice-work", "long-text") };
 }
-async function paragraphFixture() {
+async function paragraphFixture(japanese = false) {
   const data = await base();
-  data.clips[0].text = "回来啦。"; data.clips[1].text = "先坐。";
+  data.clips[0].text = japanese ? "少し休みましょう。" : "回来啦。"; data.clips[1].text = japanese ? "大丈夫。" : "先坐。";
   const project = switchSpeechWorkspace(ensureSpeechWorkspaces(data.project), "paragraph");
   project.speechWorkspace!.groups = [{ id: "force-paragraph", clipIds: data.clips.slice(0, 2).map(clip => clip.id) },
     ...data.clips.slice(2).map(clip => ({ id: clip.id, clipIds: [clip.id] }))];
@@ -60,7 +62,7 @@ async function paragraphFixture() {
   const original = makeVoiceCandidateFixture();
   const candidate = AudioCandidateSchema.parse({ ...original, clipId: data.clips[0].id, asset: sourceAsset,
     sourceFingerprint: getVoiceCandidateSourceFingerprint(data.clips[0], undefined, context),
-    provenance: { ...original.provenance, generationMode: "paragraph", paragraph: { version: 1, groupId: context.groupId,
+    provenance: { ...original.provenance, ...(japanese ? { textLanguage: "ja" } : {}), generationMode: "paragraph", paragraph: { version: 1, groupId: context.groupId,
       text: context.text, clipIds: context.clips.map(clip => clip.clipId), sourceAsset, checkStatus: "review", segments: [],
       failedClipId: context.clips[0].clipId, failureRecognition: priorRecognition, diagnosticCode: "no_verified_quiet_cut" } } });
   await saveAudioCandidate({ config: data.config, candidate });
@@ -109,6 +111,25 @@ afterEach(async () => {
 });
 
 describe("explicit forced splitting of saved originals", () => {
+  it("publishes Japanese forced word cuts as separate candidates and never retries or adopts them automatically", async () => {
+    const data = await paragraphFixture(true), projectBefore = JSON.stringify(data.project);
+    data.forceAlign.mockImplementation(async input => ({ method: "asr_word_forced", mode: input.mode,
+      sourceSha256: sha(input.wav), inputTextSha256: sha(input.inputText), sampleRate: 48_000,
+      sourceFrames: 96_000, cutFrames: [48_000], contentVerified: false,
+      modelId: "faster-whisper-large-v3/cpu/int8", language: "ja", sourceTranscript: input.inputText,
+      words: [{ text: input.clauses[0], start: .1, end: .9 }, { text: input.clauses[1], start: 1.1, end: 1.9 }],
+      boundaries: [{ leftWordIndex: 0, rightWordIndex: 1, targetSimilarity: 1, followingSimilarity: 1,
+        selection: selectAsrWordCut(paragraphPcmFrames(input.wav).pcm, .9, 1.1).selection }] }));
+    const { candidate } = await forceSplitVoiceCandidate(inputFor(data), { forceAlign: data.forceAlign });
+    expect(candidate.candidateId).not.toBe(data.candidate.candidateId);
+    expect(candidate.provenance.forcedSegmentation).toMatchObject({ method: "asr_word_forced", contentVerified: false,
+      alignments: [{ method: "asr_word_forced", previousRecognition: data.priorRecognition, cutFrames: [48_000] }] });
+    expect(candidate.provenance.paragraph!.segments.map(segment => [segment.cutStartSeconds, segment.cutEndSeconds])).toEqual([[0, 1], [1, 2]]);
+    expect(data.forceAlign.mock.calls[0][0].textLanguage).toBe("ja");
+    expect(canForceSplitVoiceCandidate(candidate)).toBe(false);
+    expect(JSON.stringify(data.project)).toBe(projectBefore);
+    expect(await getAudioCandidate({ config: data.config, candidateId: data.candidate.candidateId })).toEqual(data.candidate);
+  });
   it("prefix-cuts the v2 last target instead of keeping its fixed continuation as a whole recording", async () => {
     const data = await base(), target = data.clips.at(-1)!;
     target.semantic_unit = true; target.text = "今晚先到这里。";
@@ -141,7 +162,7 @@ describe("explicit forced splitting of saved originals", () => {
     expect(result.candidate.provenance.longText!.groups[0]).toMatchObject({ isFinal: false, segmentationMethod: "ctc_forced", asset: { duration: 1 } });
     expect(JSON.stringify(data.project)).toBe(projectBefore);
     expect(await readFile(path.join(trace, "group-1-take-1-source.wav"))).toEqual(Buffer.from(wav));
-    expect(await getAudioCandidate({ config: data.config, candidateId: candidate.candidateId, projectId: candidate.projectId, clipId: candidate.clipId })).toEqual(candidate);
+    expect(await getAudioCandidate({ config: data.config, candidateId: candidate.candidateId })).toEqual(candidate);
   });
   it("partitions loud paragraph PCM despite low scores, preserves old ASR evidence, and never adopts", async () => {
     const data = await paragraphFixture(), projectBefore = JSON.stringify(data.project);

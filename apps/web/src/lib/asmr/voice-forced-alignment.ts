@@ -7,9 +7,11 @@ import type { LocalRuntimeConfig } from "./local-runtime-config";
 import { getVoiceGenerationRoot } from "./voice-generation-recordings";
 import { paragraphPcmFrames } from "./voice-paragraph-split";
 import type { VoxCpm2RuntimeSession } from "./voxcpm2-runtime-session";
+import { resolveVoiceTextLanguage, type VoiceTextLanguageOption } from "./voice-language";
+import { AsrForcedTimingFields, hasValidAsrForcedWordText, hasValidAsrForcedWordTimes, selectAsrWordCut } from "./voice-forced-word-timing";
 
 const SHA = z.string().regex(/^[a-f0-9]{64}$/);
-export const ForcedVoiceAlignmentSchema = z.object({
+const CtcForcedVoiceAlignmentSchema = z.object({
   method: z.literal("ctc_forced"), mode: z.enum(["paragraph", "prefix"]),
   sourceSha256: SHA, inputTextSha256: SHA,
   modelId: z.literal("jonatasgrosman/wav2vec2-large-xlsr-53-chinese-zh-cn"),
@@ -20,6 +22,11 @@ export const ForcedVoiceAlignmentSchema = z.object({
     endSeconds: z.number().finite().positive(), score: z.number().finite(), wildcard: z.literal(true).optional() }).strict()).min(1).max(2000),
   contentVerified: z.literal(false),
 }).strict();
+const AsrForcedVoiceAlignmentSchema = z.object({ ...AsrForcedTimingFields, sourceSha256: SHA, inputTextSha256: SHA,
+  sampleRate: z.literal(48_000), sourceFrames: z.number().int().positive().max(48_000 * 120),
+  cutFrames: z.array(z.number().int().positive()).max(31), contentVerified: z.literal(false),
+}).strict();
+export const ForcedVoiceAlignmentSchema = z.discriminatedUnion("method", [CtcForcedVoiceAlignmentSchema, AsrForcedVoiceAlignmentSchema]);
 export type ForcedVoiceAlignment = z.infer<typeof ForcedVoiceAlignmentSchema>;
 
 export class VoiceForcedAlignmentError extends Error {
@@ -28,6 +35,7 @@ export class VoiceForcedAlignmentError extends Error {
   }
 }
 type Input = { wav: Uint8Array; clauses: string[]; inputText: string; mode: "paragraph" | "prefix";
+  textLanguage?: VoiceTextLanguageOption;
   config: LocalRuntimeConfig; signal?: AbortSignal };
 type Dependencies = { runtimeSession?: VoxCpm2RuntimeSession; timeoutMs?: number;
   spawnImpl?: typeof spawn; pythonPath?: string; modelPath?: string };
@@ -36,15 +44,28 @@ const invalid = () => new VoiceForcedAlignmentError("强制对齐没有返回有
 const cancelled = () => new VoiceForcedAlignmentError("强制切分已取消，原音已保留。", 499, "cancelled");
 
 /** Check file identity and executable frame boundaries, never text/score/quiet quality. */
-export function validateForcedVoiceAlignment(value: unknown, input: Pick<Input, "wav" | "clauses" | "inputText" | "mode">): ForcedVoiceAlignment {
+export function validateForcedVoiceAlignment(value: unknown, input: Pick<Input, "wav" | "clauses" | "inputText" | "mode" | "textLanguage">): ForcedVoiceAlignment {
   const parsed = ForcedVoiceAlignmentSchema.safeParse(value);
   if (!parsed.success) throw invalid();
   const result = parsed.data;
-  const { frames } = paragraphPcmFrames(input.wav);
+  const japanese = resolveVoiceTextLanguage(input.textLanguage, input.inputText, ...input.clauses) === "ja";
+  if ((result.method === "asr_word_forced") !== japanese) throw invalid();
+  const { frames, pcm } = paragraphPcmFrames(input.wav);
   const count = input.mode === "paragraph" ? input.clauses.length - 1 : 1;
   if (result.mode !== input.mode || result.sourceSha256 !== sha(input.wav) || result.inputTextSha256 !== sha(input.inputText)
     || result.sourceFrames !== frames || result.cutFrames.length !== count
     || result.cutFrames.some((frame, index) => frame >= frames || (index > 0 && frame <= result.cutFrames[index - 1]))) throw invalid();
+  if (result.method === "asr_word_forced") {
+    if (!hasValidAsrForcedWordTimes(result) || !hasValidAsrForcedWordText(result, input.clauses, input.inputText)) throw invalid();
+    for (const [index, boundary] of result.boundaries.entries()) {
+      const selected = selectAsrWordCut(pcm, result.words[boundary.leftWordIndex].end, result.words[boundary.rightWordIndex].start);
+      if (selected.frame !== result.cutFrames[index]
+        || Object.entries(selected.selection).some(([key, value]) => key === "rmsDbfs"
+          ? Math.abs(Number(boundary.selection.rmsDbfs) - Number(value)) > 1e-5
+          : boundary.selection[key as keyof typeof selected.selection] !== value)) throw invalid();
+    }
+    return result;
+  }
   let previous = 0;
   for (const character of result.characters) {
     if (character.startSeconds < previous - 1e-6 || character.endSeconds <= character.startSeconds
@@ -97,14 +118,17 @@ async function waitForAlignment(child: ChildProcess, signal: AbortSignal | undef
 
 export async function forceAlignVoiceAudio(input: Input, dependencies: Dependencies = {}): Promise<ForcedVoiceAlignment> {
   if (input.signal?.aborted) throw cancelled();
+  const japanese = resolveVoiceTextLanguage(input.textLanguage, input.inputText, ...input.clauses) === "ja";
   if (!input.inputText.trim() || input.inputText.length > 2000 || !input.clauses.length || input.clauses.length > 32
     || input.clauses.some(clause => !clause.trim()) || (input.mode === "prefix" && input.clauses.length !== 1)) throw invalid();
   paragraphPcmFrames(input.wav);
-  const pythonPath = dependencies.pythonPath ?? input.config.voiceAlignmentPythonPath ?? input.config.voiceAnalysisPythonPath
+  const pythonPath = dependencies.pythonPath ?? (japanese ? input.config.voiceAnalysisPythonPath : input.config.voiceAlignmentPythonPath) ?? input.config.voiceAnalysisPythonPath
     ?? path.join(input.config.runtimeRoot, "engines", "gpt-sovits", "env-comfyui-clone", "python.exe");
-  const modelPath = dependencies.modelPath ?? input.config.voiceAlignmentModelPath
-    ?? path.join(input.config.runtimeRoot, "audio-quality-v1", "forced-alignment", "model");
-  const helperPaths = [path.resolve("scripts", "force-align-voice.py"), path.resolve("apps", "web", "scripts", "force-align-voice.py")];
+  const modelPath = dependencies.modelPath ?? (japanese ? input.config.voiceAnalysisModelPath : input.config.voiceAlignmentModelPath)
+    ?? (japanese ? path.join(input.config.runtimeRoot, "engines", "gpt-sovits", "GPT-SoVITS", "tools", "asr", "models", "faster-whisper-large-v3")
+      : path.join(input.config.runtimeRoot, "audio-quality-v1", "forced-alignment", "model"));
+  const script = japanese ? "force-align-japanese.py" : "force-align-voice.py";
+  const helperPaths = [path.resolve("scripts", script), path.resolve("apps", "web", "scripts", script)];
   const helper = (await Promise.all(helperPaths.map(async candidate => (await stat(candidate).catch(() => undefined))?.isFile() ? candidate : undefined))).find(Boolean);
   if (!helper || !(await stat(pythonPath).catch(() => undefined))?.isFile()
     || !(await stat(path.join(modelPath, "config.json")).catch(() => undefined))?.isFile()) {
@@ -134,7 +158,8 @@ export async function forceAlignVoiceAudio(input: Input, dependencies: Dependenc
     const raw = JSON.parse(await readFile(outputJson, "utf8"));
     if (raw?.success === false) {
       const code = typeof raw.code === "string" && /^[a-z_]{1,100}$/.test(raw.code) ? raw.code : "forced_alignment_failed";
-      const reason = code === "oov_characters" ? "对齐模型不支持文案中的部分字符，无法计算其时间。"
+      const reason = japanese ? "日语识别未能确认可靠的完整词边界，原音已保留，请调整分段或试听。"
+        : code === "oov_characters" ? "对齐模型不支持文案中的部分字符，无法计算其时间。"
         : code === "insufficient_ctc_frames" ? "音频没有足够的声学帧来定位这些句子。" : "强制对齐未能计算出有效时间，原音已保留。";
       throw new VoiceForcedAlignmentError(reason, 422, code);
     }

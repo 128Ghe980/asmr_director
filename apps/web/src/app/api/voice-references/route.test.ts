@@ -25,10 +25,16 @@ describe("voice reference routes", () => {
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(mocks.importReference).toHaveBeenCalledWith(expect.objectContaining({ bytes: new Uint8Array([97, 117, 100, 105, 111]), filename: "reference.mp3", name: "正太音", startSeconds: 0, durationSeconds: 15, signal: input.signal }));
     expect(mocks.importReference.mock.calls[0][0]).not.toHaveProperty("promptText");
+    expect(mocks.importReference.mock.calls[0][0]).not.toHaveProperty("language");
   });
   it("passes selected interval and actual optional transcript to the importer", async () => {
     await POST(request({ file: new Blob(["audio"]), name: "声音", startSeconds: "12.5", durationSeconds: "8", promptText: "实际台词" }));
     expect(mocks.importReference).toHaveBeenCalledWith(expect.objectContaining({ startSeconds: 12.5, durationSeconds: 8, promptText: "实际台词" }));
+  });
+  it.each(["zh", "ja"])("passes the selected %s language and unchanged reference text", async language => {
+    const promptText = language === "ja" ? "お帰り。ゆっくり休んでね！" : "你好。请坐！";
+    expect((await POST(request({ file: new Blob(["audio"]), name: "声音", language, promptText }))).status).toBe(201);
+    expect(mocks.importReference).toHaveBeenCalledWith(expect.objectContaining({ language, promptText }));
   });
   it.each([
     { name: "missing file" }, { file: "arbitrary-path.wav", name: "声音" }, { file: new Blob(), name: "声音" },
@@ -36,6 +42,9 @@ describe("voice reference routes", () => {
     { file: new Blob(["audio"]), name: "声音", startSeconds: "NaN" },
     { file: new Blob(["audio"]), name: "声音", durationSeconds: " " },
     { file: new Blob(["audio"]), name: new Blob(["name"]) },
+    { file: new Blob(["audio"]), name: "声音", language: "invalid" },
+    { file: new Blob(["audio"]), name: "声音", language: "" },
+    { file: new Blob(["audio"]), name: "声音", language: new Blob(["ja"]) },
   ] as Record<string, string | Blob>[])("rejects malformed fields without invoking the importer", async fields => {
     const response = await POST(request(fields)); expect(response.status).toBe(400); expect(mocks.importReference).not.toHaveBeenCalled();
   });

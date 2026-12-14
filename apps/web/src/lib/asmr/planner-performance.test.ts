@@ -111,7 +111,7 @@ describe("performance scripts", () => {
     expect(templateMessages[1].content).not.toContain('"beats"');
     expect(templateMessages[1].content).not.toContain('"sceneDescription"');
     const finalCheck = templateMessages[1].content.slice(templateMessages[1].content.lastIndexOf("【本次输出前最后核对"));
-    expect(finalCheck).toContain("总表演目标60秒，合格范围48至72秒");
+    expect(finalCheck).toContain("总表演目标60秒，建议范围48至72秒");
     expect(finalCheck).toContain("完整台词先按约30秒");
     expect(finalCheck).toContain("20至35字");
     expect(finalCheck).toContain("动作邀请或说明准备做什么的台词在动作之前");
@@ -152,10 +152,10 @@ describe("performance scripts", () => {
     expect(fetchImpl).toHaveBeenCalledOnce();
     expect("draft" in result && getPlannerDurationSummary(result.draft)).toEqual({ speechSeconds: 0, nonSpeechSeconds: 180, totalSeconds: 180 });
   });
-  it("gives an underlength draft a measured speech budget and short-line list instead of padding silent time", async () => {
+  it("includes timing advice when an underlength draft needs a structural repair", async () => {
     const shortLines = ["先坐一会儿吧。", "你慢慢听。", "这边也好了。"];
     const original = { ...draft, sections: [
-      ...shortLines.map((text, index) => ({ ...base, id: `speech_${index}`, text })), ...soundSections(36),
+      ...shortLines.map((text, index) => ({ ...base, id: `speech_${index}`, text, direction: index === 0 ? "" : base.direction })), ...soundSections(36),
     ] };
     const naturalSpeech = "这只纸盒的声音稍微清脆一些，等我换个位置给你听。";
     const corrected = { ...draft, sections: [
@@ -168,6 +168,7 @@ describe("performance scripts", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(2);
     expect("draft" in result && getPlannerDurationSummary(result.draft).nonSpeechSeconds).toBe(36);
     const repair = JSON.parse(fetchImpl.mock.calls[1][1]!.body as string).messages.at(-1).content;
+    expect(repair).toContain("sections.0.direction");
     expect(repair).toContain(`"path":"sections.0","seconds":${estimatePlannerSpeechDuration(shortLines[0])}`);
     expect(repair).toContain(`"text":"${shortLines[0]}"`);
     expect(repair).toContain("台词应合计约84秒，至少60秒才能达标");
@@ -177,75 +178,51 @@ describe("performance scripts", () => {
     expect(repair).not.toContain("完整台词先按约66秒");
     expect(original.sections.slice(0, 3).map(section => section.text)).toEqual(shortLines);
   });
-  it.each(["全程无台词的纸盒轻敲", "传统 ASMR，在麦克风前轻敲"])("does not turn the timing repair for %s into a forced speech remainder", async theme => {
+  it.each(["全程无台词的纸盒轻敲", "传统 ASMR，在麦克风前轻敲"])("returns a short all-sound draft for %s on the first response", async theme => {
     const original = { ...draft, sections: soundSections(24) };
-    const corrected = { ...draft, sections: soundSections(60) };
-    const fetchImpl = vi.fn<typeof fetch>()
-      .mockResolvedValueOnce(Response.json({ message: { content: JSON.stringify(original) } }))
-      .mockResolvedValueOnce(Response.json({ message: { content: JSON.stringify(corrected) } }));
-    await runPlanner({ action: "generate", provider: "ollama", brief: { ...brief, theme, durationSeconds: 60 } }, { env: {}, fetchImpl });
-    expect(fetchImpl).toHaveBeenCalledTimes(2);
-    const repair = JSON.parse(fetchImpl.mock.calls[1][1]!.body as string).messages.at(-1).content;
-    expect(repair).not.toContain("台词应合计约");
-    expect(repair).not.toContain("不要再受最初语言比例限制");
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ message: { content: JSON.stringify(original) } }));
+    const result = await runPlanner({ action: "generate", provider: "ollama", brief: { ...brief, theme, durationSeconds: 60 } }, { env: {}, fetchImpl });
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    expect("draft" in result && getPlannerDurationSummary(result.draft)).toEqual({ speechSeconds: 0, nonSpeechSeconds: 24, totalSeconds: 24 });
   });
   it.each([
     ["asmr", 15], ["transition", 10], ["interaction", 5],
-  ] as const)("repairs a new %s segment over %s seconds without silently shortening its saved value", async (purpose, maximum) => {
+  ] as const)("returns an editable %s segment over the %s-second pacing guide with its original duration", async (purpose, maximum) => {
     const target = { ...sound, purpose, durationSeconds: maximum + 0.1 };
     const padding = soundSections(60 - maximum);
     const original = { ...draft, sections: [target, ...padding] };
-    const corrected = { ...draft, sections: [{ ...target, durationSeconds: maximum }, ...padding] };
     expect(PlannerDraftSchema.safeParse(original).success).toBe(true);
-    const fetchImpl = vi.fn<typeof fetch>()
-      .mockResolvedValueOnce(Response.json({ message: { content: JSON.stringify(original) } }))
-      .mockResolvedValueOnce(Response.json({ message: { content: JSON.stringify(corrected) } }));
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ message: { content: JSON.stringify(original) } }));
     const result = await runPlanner({ action: "generate", provider: "ollama", brief: { ...brief, durationSeconds: 60, theme: "全程无台词的纸盒轻敲" } }, { env: {}, fetchImpl });
-    expect(fetchImpl).toHaveBeenCalledTimes(2);
-    expect(original.sections[0].durationSeconds).toBe(maximum + 0.1);
-    expect("draft" in result && result.draft.sections[0].durationSeconds).toBe(maximum);
-    const messages = JSON.parse(fetchImpl.mock.calls[1][1]!.body as string).messages;
-    expect(messages.at(-1).content).toContain(`sections.0.durationSeconds为${maximum + 0.1}秒，新生成${purpose}段最多${maximum}秒`);
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    expect("draft" in result && result.draft.sections[0].durationSeconds).toBe(maximum + 0.1);
+    const messages = JSON.parse(fetchImpl.mock.calls[0][1]!.body as string).messages;
     expect(messages[0].content).toContain("不能只看purpose标签来分配时长");
     expect(messages[0].content).toContain("拆开糖纸、递交或取放即使有好听的声音");
     expect(messages[0].content).not.toContain("10至30秒");
   });
-  it("repairs speech estimated above 15 seconds at complete-meaning boundaries without truncating text", async () => {
+  it("returns a long spoken line intact for the user to edit or adopt", async () => {
     const texts = ["你先在这里坐舒服一点，外面的声音很轻，我们慢慢听。", "这只纸盒的声音稍微清脆一些，等我换个位置给你听。"];
     expect(texts.every(text => estimatePlannerSpeechDuration(text) <= 15)).toBe(true);
     const longSpeech = { ...base, text: texts.join("") };
     expect(estimatePlannerSpeechDuration(longSpeech.text)).toBeGreaterThan(15);
     const padding = soundSections(36);
     const original = { ...draft, sections: [longSpeech, ...padding] };
-    const corrected = { ...draft, sections: [...texts.map((text, index) => ({ ...base, id: `speech_${index}`, text })), ...padding] };
-    const fetchImpl = vi.fn<typeof fetch>()
-      .mockResolvedValueOnce(Response.json({ message: { content: JSON.stringify(original) } }))
-      .mockResolvedValueOnce(Response.json({ message: { content: JSON.stringify(corrected) } }));
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ message: { content: JSON.stringify(original) } }));
     const result = await runPlanner({ action: "generate", provider: "ollama", brief: { ...brief, durationSeconds: 60 } }, { env: {}, fetchImpl });
-    expect(fetchImpl).toHaveBeenCalledTimes(2);
-    expect("draft" in result && result.draft.sections.filter(section => section.kind === "speech").map(section => section.text).join("")).toBe(longSpeech.text);
-    const repair = JSON.parse(fetchImpl.mock.calls[1][1]!.body as string).messages.at(-1).content;
-    expect(repair).toContain("单条新台词最多预计15秒");
-    expect(repair).toContain("完整意思或自然话题边界");
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    expect("draft" in result && result.draft.sections.filter(section => section.kind === "speech").map(section => section.text)).toEqual([longSpeech.text]);
   });
-  it.each([36, 92])("repairs a %s-second generation against a 60-second target without scaling the returned content", async durationSeconds => {
+  it.each([36, 92])("returns the original %s-second draft for a 60-second target on the first response", async durationSeconds => {
     const original = { ...draft, sections: soundSections(durationSeconds) };
-    const corrected = { ...draft, sections: soundSections(60) };
-    const fetchImpl = vi.fn<typeof fetch>()
-      .mockResolvedValueOnce(Response.json({ message: { content: JSON.stringify(original) } }))
-      .mockResolvedValueOnce(Response.json({ message: { content: JSON.stringify(corrected) } }));
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ message: { content: JSON.stringify(original) } }));
     const result = await runPlanner({ action: "generate", provider: "ollama", brief: { ...brief, durationSeconds: 60, theme: "全程无台词的纸盒轻敲" } }, { env: {}, fetchImpl });
-    expect(fetchImpl).toHaveBeenCalledTimes(2);
-    expect("draft" in result && getPlannerDurationSummary(result.draft).nonSpeechSeconds).toBe(60);
-    expect(getPlannerDurationSummary(original).nonSpeechSeconds).toBe(durationSeconds);
-    const repair = JSON.parse(fetchImpl.mock.calls[1][1]!.body as string).messages.at(-1).content;
-    expect(repair).toContain(`总计${durationSeconds}秒`);
-    expect(repair).toContain("允许48至72秒");
-    expect(repair).toContain("不机械缩放");
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    expect("draft" in result && getPlannerDurationSummary(result.draft).nonSpeechSeconds).toBe(durationSeconds);
+    expect("draft" in result && result.draft.sections.map(section => section.durationSeconds)).toEqual(original.sections.map(section => section.durationSeconds));
   });
-  it("rejects a repeated, structurally valid 125-second DP script with its actual timing failure and a concrete reduction budget", async () => {
-    // Reduced from the two identical real DP responses on 2026-11-02. Their
-    // structure was valid; the model ignored the 90-second request and repair.
+  it("returns the 125-second DP script from the 90-second brief for review on the first response", async () => {
+    // Reduced from the structurally valid DP response on 2026-11-02.
     const speechTexts = [
       "今晚要出去夜游，先帮你把披风领子整理好，这样会舒服一点。",
       "好了，领子这边已经平整了。你转一下头看看，应该不会勒。",
@@ -272,17 +249,12 @@ describe("performance scripts", () => {
     expect(PlannerGeneratedDraftSchema.safeParse(original).success).toBe(true);
     expect(PlannerPerformanceGeneratedDraftSchema.safeParse(original).success).toBe(true);
     expect(speechTexts.reduce((sum, text) => sum + estimatePlannerSpeechDuration(text), 0)).toBe(85);
-    const content = JSON.stringify(original);
-    const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ message: { content } }));
-    await expect(runPlanner({ action: "generate", provider: "ollama", brief: { ...brief, durationSeconds: 90 } }, { env: {}, fetchImpl }))
-      .rejects.toMatchObject({ status: 502, message: expect.stringContaining("总计125秒；目标90秒，允许72至108秒") });
-    expect(fetchImpl).toHaveBeenCalledTimes(2);
-    const repair = JSON.parse(fetchImpl.mock.calls[1][1]!.body as string).messages.at(-1).content;
-    expect(repair).toContain("台词目标约50秒、最多68秒");
-    expect(repair).toContain("当前台词85秒，至少减少17秒");
-    expect(repair).toContain("总时长超出时不能继续扩写台词");
-    expect(repair).toContain("不能只合并段落、改direction或原样返回上一稿");
-    expect(JSON.stringify(original)).toBe(content);
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ message: { content: JSON.stringify(original) } }));
+    const result = await runPlanner({ action: "generate", provider: "ollama", brief: { ...brief, durationSeconds: 90 } }, { env: {}, fetchImpl });
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    if (!("draft" in result)) throw new Error("Expected draft");
+    expect(result.draft.sections.map(section => section.text)).toEqual(units.map(unit => unit.text));
+    expect(getPlannerDurationSummary(result.draft)).toEqual({ speechSeconds: 85, nonSpeechSeconds: 40, totalSeconds: 125 });
   });
   it.each(["（无台词）", "听。", "继续。"])("repairs placeholder description %s instead of showing an empty action to the user", async text => {
     const corrected = { ...draft, sections: soundSections(60) };
@@ -297,7 +269,7 @@ describe("performance scripts", () => {
     const malformed = { ...draft, sections: [{ ...transition, text: "", soundSuggestions: undefined, durationSeconds: 92 }] };
     const corrected = { ...draft, sections: [
       { ...transition, durationSeconds: 5, text: "在沙发坐下。" },
-      ...soundSections(55),
+      ...soundSections(19),
     ] };
     const fetchImpl = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(Response.json({ message: { content: JSON.stringify(malformed) } }))
@@ -309,5 +281,6 @@ describe("performance scripts", () => {
     expect(repair).toContain("sections.0.soundSuggestions");
     expect(repair).toContain("总计92秒");
     expect("draft" in result && result.draft.sections[0].text).toBe("在沙发坐下。");
+    expect("draft" in result && getPlannerDurationSummary(result.draft).totalSeconds).toBe(24);
   });
 });

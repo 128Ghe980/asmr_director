@@ -18,6 +18,15 @@ const localReply = (value: unknown) => Response.json({ message: { content: JSON.
 afterEach(() => vi.useRealTimers());
 
 describe("long-text analysis provider", () => {
+  it("requests Japanese semantic grouping without translation", async () => {
+    const japanese = "少し座って、休みましょう。お茶は温かいので、ゆっくり飲んでください。";
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(localReply(analysis));
+    const result = await planVoiceLongText({ text: japanese, analysisProvider: "local" }, { env, fetchImpl });
+    expect(result.groups.map(group => group.text).join("")).toBe(japanese);
+    const request = JSON.parse(fetchImpl.mock.calls[0][1]?.body as string);
+    expect(request.messages[0].content).toContain("日语 ASMR");
+    expect(request.messages[0].content).toContain("不翻译");
+  });
   it("uses CPU-only local Ollama and unloads it even when the general Planner defaults to API/GPU", async () => {
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(localReply(analysis));
     const result = await planVoiceLongText({ text, analysisProvider: "local" }, { env: { ...env, ASMR_PLANNER_OLLAMA_NUM_GPU: "99" }, fetchImpl });

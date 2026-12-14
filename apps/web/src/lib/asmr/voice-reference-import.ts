@@ -5,7 +5,7 @@ import path from "node:path";
 import type { LocalRuntimeConfig } from "./local-runtime-config";
 import { decodePcmWav } from "./pcm-audio";
 import { resolveVoxCpm2ProfilePath, type VoiceReferenceMode } from "./voice-provider-catalog";
-import { loadVoxCpm2Profile, normalizeVoxCpm2Transcript, parseVoxCpm2ProfileFile, selectVoxCpm2Reference } from "./voxcpm2-profile";
+import { loadVoxCpm2Profile, normalizeVoxCpm2Transcript, parseVoxCpm2ProfileFile, selectVoxCpm2Reference, type VoxCpm2ReferenceLanguage } from "./voxcpm2-profile";
 
 export const MAX_VOICE_REFERENCE_BYTES = 32 * 1024 * 1024;
 const MAX_NORMALIZED_BYTES = 30 * 16000 * 2 + 65536;
@@ -19,6 +19,7 @@ export type VoiceReferenceImportInput = {
   filename: string;
   name: string;
   promptText?: string;
+  language?: VoxCpm2ReferenceLanguage;
   startSeconds: number;
   durationSeconds: number;
   config: LocalRuntimeConfig;
@@ -30,6 +31,7 @@ export type ImportedVoiceReference = {
   referenceModes: VoiceReferenceMode[];
   audioUrl: string;
   durationSeconds: number;
+  language?: VoxCpm2ReferenceLanguage;
 };
 type NativeChild = {
   pid?: number;
@@ -48,6 +50,12 @@ function checkCancelled(signal?: AbortSignal) { if (signal?.aborted) throw cance
 function storageError(error: unknown) {
   const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
   return code === "ENOSPC" || code === "EDQUOT" ? new VoiceReferenceImportError("存储空间不足，参考声音未添加，请释放空间后重试。", 507) : undefined;
+}
+
+export function parseVoiceReferenceLanguage(value: unknown): VoxCpm2ReferenceLanguage | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (value === "zh" || value === "ja" || value === "en" || value === "ko") return value;
+  throw new VoiceReferenceImportError("请选择中文、日语、英语或韩语作为录音语言。", 400);
 }
 
 async function atomicJson(file: string, value: unknown) {
@@ -174,6 +182,7 @@ export async function importVoiceReference(input: VoiceReferenceImportInput, dep
   if (!input.bytes.byteLength) throw new VoiceReferenceImportError("请上传非空音频文件。", 400);
   if (input.bytes.byteLength > MAX_VOICE_REFERENCE_BYTES) throw new VoiceReferenceImportError("音频文件过大（上限 32 MB）。", 413);
   const label = input.name.trim(), rawTranscript = input.promptText?.trim() ?? "";
+  const language = parseVoiceReferenceLanguage(input.language);
   const transcript = normalizeVoxCpm2Transcript(rawTranscript) ? rawTranscript : "";
   if (!label || label.length > 100 || /[\u0000-\u001f\u007f]/.test(label)) throw new VoiceReferenceImportError("请输入 1–100 字的参考声音名称。", 400);
   if (rawTranscript.length > 2000) throw new VoiceReferenceImportError("参考文案最多 2000 字，请填写实际台词或留空。", 400);
@@ -187,7 +196,7 @@ export async function importVoiceReference(input: VoiceReferenceImportInput, dep
   const directory = path.join(root, id);
   const originalPath = path.join(directory, `source${extension}`), outputPath = path.join(directory, "reference.wav"), metadataPath = path.join(directory, "provenance.json");
   const createdAt = new Date().toISOString();
-  const provenance = { version: 1, id, displayName: label, source: "user_upload", originalFilename: path.basename(input.filename), originalSha256: createHash("sha256").update(input.bytes).digest("hex"), originalBytes: input.bytes.byteLength, selectedStartSeconds: input.startSeconds, selectedDurationSeconds: input.durationSeconds, createdAt, consentConfirmedAt: createdAt, hasUserTranscript: Boolean(transcript), normalization: { sampleRate: 16000, channels: 1, format: "PCM16" } };
+  const provenance = { version: 1, id, displayName: label, source: "user_upload", originalFilename: path.basename(input.filename), originalSha256: createHash("sha256").update(input.bytes).digest("hex"), originalBytes: input.bytes.byteLength, selectedStartSeconds: input.startSeconds, selectedDurationSeconds: input.durationSeconds, createdAt, consentConfirmedAt: createdAt, hasUserTranscript: Boolean(transcript), ...(language ? { language } : {}), normalization: { sampleRate: 16000, channels: 1, format: "PCM16" } };
   let sourceSaved = false, published = false;
   try {
     await mkdir(directory, { recursive: true });
@@ -204,12 +213,12 @@ export async function importVoiceReference(input: VoiceReferenceImportInput, dep
     const promptPath = transcript ? path.join(directory, "reference.txt") : null;
     if (promptPath) await writeFile(promptPath, `${transcript}\n`, { flag: "wx" });
     await atomicJson(metadataPath, { ...provenance, status: "prepared", durationSeconds, normalizedSha256: createHash("sha256").update(wav).digest("hex") });
-    const lockCleanupNeeded = await appendReference(manifestPath, { id, displayName: label, audioPath: outputPath, promptTextPath: promptPath, licenseStatus: "user_confirmed", consentConfirmedAt: createdAt, durationSeconds, provenancePath: metadataPath }, signal, dependencies.lockWaitMs);
+    const lockCleanupNeeded = await appendReference(manifestPath, { id, displayName: label, audioPath: outputPath, promptTextPath: promptPath, licenseStatus: "user_confirmed", consentConfirmedAt: createdAt, durationSeconds, ...(language ? { language } : {}), provenancePath: metadataPath }, signal, dependencies.lockWaitMs);
     published = true;
     // The atomic profile append is the commit point. Cancellation arriving later
     // must not report the successfully saved reference as failed.
     await atomicJson(metadataPath, { ...provenance, status: "imported", durationSeconds, normalizedSha256: createHash("sha256").update(wav).digest("hex"), ...(lockCleanupNeeded ? { profileLockCleanupNeeded: true } : {}) }).catch(() => {});
-    return { id, label, referenceModes: transcript ? ["reference_only", "with_reference_text"] : ["reference_only"], audioUrl: `/api/voice-references/${id}/audio`, durationSeconds };
+    return { id, label, referenceModes: transcript ? ["reference_only", "with_reference_text"] : ["reference_only"], audioUrl: `/api/voice-references/${id}/audio`, durationSeconds, ...(language ? { language } : {}) };
   } catch (error) {
     const safe = error instanceof VoiceReferenceImportError ? error : signal?.aborted ? cancelled() : storageError(error) ?? new VoiceReferenceImportError("参考声音未能保存，请检查本机存储与配置后重试。", 500);
     if (sourceSaved && !published) await atomicJson(metadataPath, { ...provenance, status: safe.statusCode === 499 ? "cancelled" : "failed", error: safe.message }).catch(() => {});

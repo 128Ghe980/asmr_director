@@ -12,6 +12,7 @@ import type { AsmrProject } from "./schema";
 import { getVoiceGenerationContext } from "./voice-generation-context";
 import { getVoiceGenerationRoot, MAX_RECORDING_BYTES } from "./voice-generation-recordings";
 import { analyzeVoiceGroup, VoiceGroupAnalysisError, type VoiceGroupAnalysis } from "./voice-group-analysis";
+import { resolveVoiceTextLanguage } from "./voice-language";
 import { assembleVoiceGroups } from "./voice-longtext-generation";
 import { buildLongTextInputs, chooseGroupPauses } from "./voice-longtext-plan";
 import { VoiceLongTextResultSchema, type VoiceLongTextResult } from "./voice-longtext-result";
@@ -63,7 +64,7 @@ async function readJson(filePath: string, root: string): Promise<unknown> {
 async function findOriginalSources(input: RecheckInput, candidate: AudioCandidate, check: () => void,
   indices: readonly number[]): Promise<Map<number, SavedSource>> {
   const prior = candidate.provenance.longText!;
-  const targets = buildLongTextInputs(prior.plan!, prior.context);
+  const targets = buildLongTextInputs(prior.plan!, prior.context, prior.textLanguage ?? "zh");
   const locations = [...new Set([path.join(getVoiceGenerationRoot(input.config), "long-text"),
     path.resolve(input.config.runtimeRoot, "voxcpm2-product", "long-text")])];
   const matches: SavedSource[][] = prior.groups.map(() => []);
@@ -202,7 +203,8 @@ async function recheckParagraph(input: RecheckInput, candidate: AudioCandidate, 
     let failedClipId: string | undefined;
     let attemptedSentence: { text: string; followingText: string } | undefined;
     try {
-      cuts = await splitVoiceParagraph({ wav, targets: group.map((member) => ({ clipId: member.id, text: member.text })), config: input.config, signal },
+      cuts = await splitVoiceParagraph({ wav, targets: group.map((member) => ({ clipId: member.id, text: member.text })),
+        textLanguage: candidate.provenance.textLanguage, config: input.config, signal },
         { runtimeSession, analyze: async (analysisInput, analysisDependencies) => {
           attemptedSentence = { text: analysisInput.expectedText, followingText: analysisInput.followingText ?? "" };
           return (dependencies.analyze ?? analyzeVoiceGroup)(analysisInput,
@@ -314,7 +316,7 @@ export async function recheckVoiceCandidate(input: RecheckInput, dependencies: D
       || !isDeepStrictEqual(prior.context, context) || prior.plan.clauses.join("") !== clip.text.trim()) {
       throw new VoiceCandidateRecheckError("当前台词或后续语境已改变，请重新生成；原候选仍保留。", 409);
     }
-    const targets = buildLongTextInputs(prior.plan, context);
+    const targets = buildLongTextInputs(prior.plan, context, prior.textLanguage ?? "zh");
     if (targets.length !== prior.groups.length || targets.some((target, index) => {
       const group = prior.groups[index];
       return target.expectedText !== group.text || target.text !== group.inputText
@@ -336,6 +338,7 @@ export async function recheckVoiceCandidate(input: RecheckInput, dependencies: D
         const target = targets[index];
         try {
           const analysis = await (dependencies.analyze ?? analyzeVoiceGroup)({ wav, expectedText: target.expectedText,
+            language: resolveVoiceTextLanguage(candidate.provenance.textLanguage ?? prior.textLanguage, ...prior.plan!.clauses, ...(context?.followingClauses ?? [])),
             followingText: target.followingText, clauses: target.clauses, config: input.config, signal: controller.signal },
           { runtimeSession, env: {}, timeoutMs: Math.max(1, deadline - Date.now()) });
           check();
@@ -516,15 +519,19 @@ export async function forceSplitVoiceCandidate(input: RecheckInput, dependencies
       await mkdir(traceRoot, { recursive: true });
       const record = (name: string, value: unknown) => writeFile(path.join(traceRoot!, name), JSON.stringify(value, null, 2), { flag: "wx" });
       const alignments: ForcedSegmentationAlignment[] = [];
+      const forcedLanguage = resolveVoiceTextLanguage(candidate.provenance.textLanguage ?? prior?.textLanguage,
+        ...members.map(member => member.text), ...(generationContext?.followingClauses ?? []));
       const align = async (wav: Uint8Array, clauses: string[], inputText: string, mode: "paragraph" | "prefix") => {
         check();
-        const request = { wav, clauses, inputText: inputText.trim(), mode, config: input.config, signal: controller.signal };
+        const request = { wav, clauses, inputText: inputText.trim(), mode, textLanguage: forcedLanguage,
+          config: input.config, signal: controller.signal };
         const result = await (dependencies.forceAlign ?? forceAlignVoiceAudio)(request,
           { runtimeSession, timeoutMs: Math.max(1, deadline - Date.now()) });
         check();
         return validateForcedVoiceAlignment(result, request);
       };
-      const receipt = () => ForcedSegmentationSchema.parse({ version: 1, method: "ctc_forced", sourceCandidateId: candidate.candidateId,
+      const receipt = () => ForcedSegmentationSchema.parse({ version: 1,
+        method: forcedLanguage === "ja" ? "asr_word_forced" : "ctc_forced", sourceCandidateId: candidate.candidateId,
         createdAt: now.toISOString(), contentVerified: false, alignments });
       if (isParagraph && paragraph && context) {
         const sourcePath = resolveClipAssetPath(paragraph.sourceAsset.assetId, input.config);
@@ -562,7 +569,7 @@ export async function forceSplitVoiceCandidate(input: RecheckInput, dependencies
         const candidates = members.map(member => AudioCandidateSchema.parse({ ...candidate,
           candidateId: `vox_${randomUUID().replaceAll("-", "")}`, clipId: member.id,
           sourceFingerprint: getVoiceCandidateSourceFingerprint(member, undefined, context),
-          requestFingerprint: JSON.stringify({ forcedFromCandidateId: candidate.candidateId, method: "ctc_forced", at: now.toISOString() }),
+          requestFingerprint: JSON.stringify({ forcedFromCandidateId: candidate.candidateId, method: forcedSegmentation.method, at: now.toISOString() }),
           asset: segments.find(segment => segment.clipId === member.id)!.asset, provenance, status: "ready", createdAt: now.toISOString(),
           qualityWarnings: [...candidate.qualityWarnings.filter(warning => ![PARAGRAPH_REVIEW_WARNING, PARAGRAPH_CONFIRMATION_WARNING].includes(warning)), FORCED_WARNING] }));
         await record("forced-segmentation.json", forcedSegmentation);
@@ -574,7 +581,7 @@ export async function forceSplitVoiceCandidate(input: RecheckInput, dependencies
         return { candidate: candidates.find(item => item.clipId === clip.id)! };
       }
       if (!prior?.plan) throw sourceUnavailable();
-      const targets = buildLongTextInputs(prior.plan, prior.context);
+      const targets = buildLongTextInputs(prior.plan, prior.context, prior.textLanguage ?? "zh");
       if (targets.length !== prior.groups.length || targets.some((target, index) => target.expectedText !== prior.groups[index].text
         || target.text !== prior.groups[index].inputText || target.isFinal !== prior.groups[index].isFinal
         || !isDeepStrictEqual(target.paddingClauses, prior.groups[index].paddingClauses))) {
@@ -629,7 +636,7 @@ export async function forceSplitVoiceCandidate(input: RecheckInput, dependencies
       const asset = await saveClipAsset({ config: input.config, clipId: clip.id, wav: assembled.wav,
         duration: paragraphPcmFrames(assembled.wav).frames / 48_000, now });
       const result = AudioCandidateSchema.parse({ ...candidate, candidateId: `vox_${randomUUID().replaceAll("-", "")}`, asset,
-        requestFingerprint: JSON.stringify({ forcedFromCandidateId: candidate.candidateId, method: "ctc_forced", at: now.toISOString() }),
+        requestFingerprint: JSON.stringify({ forcedFromCandidateId: candidate.candidateId, method: forcedSegmentation.method, at: now.toISOString() }),
         provenance: { ...candidate.provenance, longText, forcedSegmentation,
           parameters: { ...candidate.provenance.parameters, forcedFromCandidateId: candidate.candidateId, generationCalls: 0, forcedSplitCalls: 1 } },
         qualityWarnings: [...retainedWarnings(candidate), FORCED_WARNING], createdAt: now.toISOString(), status: "ready" });

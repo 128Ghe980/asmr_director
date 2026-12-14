@@ -1,10 +1,26 @@
 # AI ASMR Studio Handoff
 
-Last updated: 2026-11-06
+Last updated: 2026-12-14
 
 Read this first when resuming the project after context compaction or as a new AI agent. This is the high-signal handoff. For history and rationale, read `docs/project-archive.md`.
 
-## Current update — 2026-11-06 / 发布与下一步复测
+## Current update — 2026-12-14 / 工作台启动、文案时长与中日语音频发布
+
+本版从 `a9bb6ad` 起，合并归档根目录启动脚本、文案时长提示、中日语参考上传与日语切分。当前分支为 `codex/voxcpm2-product-generation`。发布核对时用根目录启动脚本启动了 3001，确认构建 `DTBA9b0qzj6BpqsRqzu7c` 和 7 个正式参考可用。原 28 项实验改动与独立 Irodori 试听记录留在本地。具体范围、验收及远端核对见[发布记录](records/2026-12-14-studio-publication.md)。
+
+## Earlier update — 2026-12-14 / 参考上传与日语切分已部署
+
+参考栏「添加」支持中文/日语录音，保存语言和原文并自动选中；窄屏下参考名完整显示。「更多生成设置 → 台词语言」提供自动/中文/日语，与参考音色语言分开。日语普通 ASR、同语种窗口补句、整段/重检贯通；无安全静音时走日语词边界强切，词间低能量/零交叉选点、原 PCM 保留、新增候选不自动采用。中文 CTC 路径保持。旧长文候选没有语言字段时仍复现其历史补句配方。
+
+3001 已启用 `.local/releases/reference-zh-ja/apps/web`，build `DTBA9b0qzj6BpqsRqzu7c`，根目录启动命令已随正式配置生效。450 Web、192 Python、TypeScript、lint、构建通过；真实上传、日语普通切片及 8.64 秒录音经实际强切入口得到三段候选通过，原音/工程保持。7 个正式参考及 28 个范围外文件保持。本轮没有新 TTS/DP/H3，切分仍需用户试听采用，未提交推送。详见[本轮记录](records/2026-12-14-reference-upload-and-japanese.md)和 QA `I:/AI/asmr_director/qa/reference-import/2026-12-14-zh-ja/`。工具策略拦截了约 5.6 MB 测试临时文件清理，文件保留。
+
+## Earlier update — 2026-11-19 / 文案时长由用户决定
+
+创意页按首份结构完整、满足表演内容要求的回复显示草稿。全片偏离目标上下 20% 或单段超出节奏建议时会提示，用户仍可查看、修改并直接采用。真实视频按采用的 WAV、尾音和段尾留白核对单段 15 秒上限。创作预算及历史原因见[文案规格](specs/2026-10-28-performance-script.zh.md)和[当时的实测](records/2026-10-28-performance-script.md)。
+
+3001 已切换到 `.local/releases/planner-duration-preview/apps/web`，build `6uemKHuvBOanoF3tV8zOm`。根目录「启动工作台.cmd」使用同一正式配置。146 项相关测试、完整生产构建、真实 HTTP 的短长稿返回检查通过。部署与恢复证据见[本轮记录](records/2026-11-19-planner-duration-preview.md)。
+
+## Earlier update — 2026-11-06 / 发布与下一步复测
 
 上次提交 `6ec3cb0` 之后的先声音试验、动作声音接续、候选追加和新建工程修复一并归档。当前用生成机更新包复测 64 秒工程：先听木盘从无台词转入台词时响度是否自然，再看手部落点和口型。更新方法、预期重做的段号和 Git 回执见[发布记录](records/2026-11-06-asmr-dual-audio-publication.md)。
 

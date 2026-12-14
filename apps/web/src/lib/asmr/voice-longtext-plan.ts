@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { VoiceGenerationContext } from "./voice-generation-context";
+import { resolveVoiceTextLanguage, type VoiceTextLanguageOption } from "./voice-language";
 
 export const VoicePauseClassSchema = z.enum(["short", "medium", "long"]);
 export type VoicePauseClass = z.infer<typeof VoicePauseClassSchema>;
@@ -32,6 +33,14 @@ export const VOICE_CONTINUATION_CLAUSES = [
   "枕边只会剩下很轻的雨声", "陪着你慢慢走进一个温暖又安稳的梦里", "不用急",
   "慢慢睡着", "今晚只需要好好休息", "让每一次呼吸都比刚才更轻",
   "让眼皮慢慢放松下来", "其余的事情等醒来再说", "现在安心地留在这份安静里",
+] as const;
+
+export const VOICE_JAPANESE_CONTINUATION_CLAUSES = [
+  "目の前の明かりもゆっくり消えていきます", "そのまま楽な姿勢でいてください", "毛布がそっと体を包んでくれます",
+  "窓の外では静かな雨が降っています", "もう時間を気にしなくて大丈夫です", "周りの音が少しずつ遠くなっていきます",
+  "枕元にはやさしい雨音だけが残ります", "あたたかい夢の中へゆっくり進みましょう", "急がなくていいですよ",
+  "ゆっくり眠ってください", "今夜はただ休むだけでいいんです", "呼吸をひとつずつ穏やかにしていきましょう",
+  "まぶたの力をそっと抜いてください", "続きはまた明日考えましょう", "今はこの静けさの中で安心していてください",
 ] as const;
 
 export const VOICE_PAUSE_RULES = {
@@ -136,7 +145,7 @@ export function continuationClause(clause: string): string {
   return clause.trim().replace(/[，。！？；：、,.!?;:…\s]+$/u, "") + "……";
 }
 
-export function buildLongTextInputs(plan: VoiceLongTextPlan, context?: VoiceGenerationContext): {
+export function buildLongTextInputs(plan: VoiceLongTextPlan, context?: VoiceGenerationContext, textLanguage?: VoiceTextLanguageOption): {
   text: string;
   expectedText: string;
   followingText?: string;
@@ -150,6 +159,8 @@ export function buildLongTextInputs(plan: VoiceLongTextPlan, context?: VoiceGene
     groups: plan.groups.map(({ start, end, pauseAfter }) => ({ start, end, pauseAfter })),
     clausePauseClasses: plan.clausePauseClasses,
   });
+  const continuationClauses = resolveVoiceTextLanguage(textLanguage, ...plan.clauses, ...(context?.followingClauses ?? [])) === "ja"
+    ? VOICE_JAPANESE_CONTINUATION_CLAUSES : VOICE_CONTINUATION_CLAUSES;
   return plan.groups.map((group, index) => {
     const clauses = plan.clauses.slice(group.start, group.end + 1);
     const expectedText = clauses.join("");
@@ -172,7 +183,7 @@ export function buildLongTextInputs(plan: VoiceLongTextPlan, context?: VoiceGene
     if (text.length > 500) throw new Error("加上停顿标点后的长文输入超过 500 字，请缩短文案后重试。");
     const paddingClauses: string[] = [];
     const targetContent = new Set(clauses.map(clause => clause.replace(/[^\p{L}\p{N}]/gu, "")));
-    for (const filler of VOICE_CONTINUATION_CLAUSES) {
+    for (const filler of continuationClauses) {
       if (remaining.length + paddingClauses.length >= VOICE_LONGTEXT_WINDOW_CLAUSES) break;
       // Do not repeat a target clause as synthetic context. Existing v1 inputs
       // are reproduced exactly when rechecking their saved original recordings.

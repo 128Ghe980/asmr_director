@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+from contextvars import ContextVar
 import difflib
 import json
 import math
@@ -15,6 +16,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import unicodedata
 
 os.environ["HF_HUB_OFFLINE"] = "1"
 os.environ["TRANSFORMERS_OFFLINE"] = "1"
@@ -40,6 +42,11 @@ INTERNAL_PAUSE_OBSERVATION_MAX_MS = 10_000
 PHONETIC_THRESHOLD = .95
 PHONETIC_PROTECTED = frozenset("不没无非别未莫勿否甭零〇一二三四五六七八九十百千万亿两")
 _CONVERTER = OpenCC("t2s")
+_LANGUAGE = ContextVar("voice_text_language", default="zh")
+
+
+def infer_language(*texts: str) -> str:
+    return "ja" if re.search(r"[\u3040-\u30ff\u31f0-\u31ff\U0001b000-\U0001b16f]", unicodedata.normalize("NFKC", "".join(texts))) else "zh"
 
 
 class UnsafeGroup(Exception):
@@ -167,7 +174,10 @@ def write_result(output: Path, result: dict) -> None:
         temporary.unlink(missing_ok=True)
 
 
-def normalize(text: str) -> str:
+def normalize(text: str, language: str | None = None) -> str:
+    if (language or _LANGUAGE.get()) == "ja":
+        # Japanese kanji must not pass through Chinese simplification/homophones.
+        return re.sub(r"[\W_]+", "", unicodedata.normalize("NFKC", text), flags=re.UNICODE).lower()
     simplified = _CONVERTER.convert(text)
     return re.sub(r"[\W_]+", "", simplified, flags=re.UNICODE).lower().translate(
         str.maketrans({"地": "的", "得": "的"})
@@ -265,7 +275,7 @@ def bounded_edit_comparison(target: str, transcript: str) -> dict:
 def phonetic_comparison(expected: str, actual: str, source_prefix: str, clauses: list[str] | None) -> dict:
     """Bounded pronunciation evidence, never a semantic or acoustic correctness claim."""
     target, transcript, source = normalize(expected), normalize(actual), normalize(source_prefix)
-    if _lazy_pinyin is None or len(target) < 10 or len(target) != len(transcript) or len(source) != len(target):
+    if _LANGUAGE.get() != "zh" or _lazy_pinyin is None or len(target) < 10 or len(target) != len(transcript) or len(source) != len(target):
         raise UnsafeGroup("incomplete_or_unrelated_speech")
     # This slice only refines a target already located through the old 90% path.
     content_score(target, source, allow_substitutions=True)
@@ -366,7 +376,7 @@ def sentence_particle_comparison(expected: str, actual: str, source_prefix: str,
                                  clauses: list[str] | None) -> dict:
     """An opt-in final neutral particle, never a relaxed percentage/pinyin budget."""
     target, transcript, source = map(sentence_particle_text, (expected, actual, source_prefix))
-    if (_lazy_pinyin is None or not re.fullmatch(r"[\u3400-\u9fff]{3,9}", target)
+    if (_LANGUAGE.get() != "zh" or _lazy_pinyin is None or not re.fullmatch(r"[\u3400-\u9fff]{3,9}", target)
             or len(target) != len(transcript) or len(source) != len(target)
             or target[:-1] != transcript[:-1] or target[:-1] != source[:-1]
             or {target[-1], transcript[-1]} != {"啦", "了"}
@@ -421,7 +431,7 @@ def sentence_particle_snapshot(comparison: dict, recognition: dict) -> dict:
 def missing_short_particle(expected: str, transcript: str, words: list[dict], clauses: list[str] | None) -> bool:
     """Only one omitted final neutral particle can request a quiet-edge recheck."""
     target = sentence_particle_text(expected)
-    if (_lazy_pinyin is None or not re.fullmatch(r"[\u3400-\u9fff]{3,9}", target) or target[-1:] not in {"啦", "了"}
+    if (_LANGUAGE.get() != "zh" or _lazy_pinyin is None or not re.fullmatch(r"[\u3400-\u9fff]{3,9}", target) or target[-1:] not in {"啦", "了"}
             or not re.search(r"[。！？.!?][\s\u201d\u2019\"'）)\u300d\u300f]*$", expected)
             or not clauses or sentence_particle_text("".join(clauses)) != target
             or sentence_particle_text(transcript) != target[:-1]
@@ -437,7 +447,7 @@ def missing_short_particle(expected: str, transcript: str, words: list[dict], cl
 
 def short_review_source(expected: str, source_prefix: str, clauses: list[str]) -> dict:
     target, source = sentence_particle_text(expected), sentence_particle_text(source_prefix)
-    if (_lazy_pinyin is None or not re.fullmatch(r"[\u3400-\u9fff]{3,9}", target)
+    if (_LANGUAGE.get() != "zh" or _lazy_pinyin is None or not re.fullmatch(r"[\u3400-\u9fff]{3,9}", target)
             or len(clauses) != 1 or sentence_particle_text(clauses[0]) != target
             or len(source) != len(target) or source[:-1] != target[:-1]
             or target[-1:] not in {"啦", "了"} or source[-1:] not in {"啦", "了"}
@@ -464,7 +474,7 @@ def short_review_scope(expected: str, clauses: list[str]) -> bool:
 
 def short_same_tone_difference(expected: str, actual: str) -> dict:
     target, recognized = sentence_particle_text(expected), sentence_particle_text(actual)
-    if _lazy_pinyin is None or not re.fullmatch(r"[\u3400-\u9fff]{3,9}", target) or len(target) != len(recognized):
+    if _LANGUAGE.get() != "zh" or _lazy_pinyin is None or not re.fullmatch(r"[\u3400-\u9fff]{3,9}", target) or len(target) != len(recognized):
         raise UnsafeGroup("incomplete_or_unrelated_speech")
     changes = [(index, left, right) for index, (left, right) in enumerate(zip(target, recognized)) if left != right]
     if len(changes) != 1:
@@ -1127,7 +1137,7 @@ def validate_words(words: list[dict], duration: float) -> None:
 
 def transcribe(model, audio: np.ndarray) -> tuple[str, list[dict]]:
     samples = resample_poly(audio, 1, 3).astype(np.float32)
-    segments, _ = model.transcribe(samples, language="zh", beam_size=5,
+    segments, _ = model.transcribe(samples, language=_LANGUAGE.get(), beam_size=5,
                                    vad_filter=False, condition_on_previous_text=False,
                                    word_timestamps=True)
     transcript, words = [], []
@@ -1648,6 +1658,23 @@ def _analyze_cutting_only(model, audio: np.ndarray, expected: str, following: st
 def analyze(model, audio: np.ndarray, expected: str, following: str, clauses: list[str],
             recognition: dict | None = None, checkpoint=None, alignment_hint: dict | None = None,
             require_two_sided: bool = False, allow_short_sentence_particle: bool = False,
+            allow_short_sentence_text_review: bool = False, cutting_only: bool = False,
+            language: str | None = None) -> tuple[np.ndarray, dict]:
+    selected = language or infer_language(expected, following, *clauses)
+    if selected not in {"zh", "ja"}:
+        raise UnsafeGroup("invalid_target")
+    # One worker serves successive requests. Always reset language, even on failure.
+    token = _LANGUAGE.set(selected)
+    try:
+        return _run_analysis(model, audio, expected, following, clauses, recognition, checkpoint, alignment_hint,
+                             require_two_sided, allow_short_sentence_particle, allow_short_sentence_text_review, cutting_only)
+    finally:
+        _LANGUAGE.reset(token)
+
+
+def _run_analysis(model, audio: np.ndarray, expected: str, following: str, clauses: list[str],
+            recognition: dict | None = None, checkpoint=None, alignment_hint: dict | None = None,
+            require_two_sided: bool = False, allow_short_sentence_particle: bool = False,
             allow_short_sentence_text_review: bool = False, cutting_only: bool = False) -> tuple[np.ndarray, dict]:
     if recognition is None:
         recognition = {"stage": "source_transcription", "sourceTranscript": "",
@@ -1696,7 +1723,9 @@ def process_request(request_file: str, model_provider=load_model) -> int:
         return 2
     request = json.loads(request_path.read_text(encoding="utf-8-sig"))
     allowed = {"version", "inputWav", "outputWav", "outputJson", "modelPath", "expectedText", "followingText", "clauses"}
-    if not allowed.issubset(request) or set(request) - allowed - {"alignmentHint", "requireTwoSided", "allowShortSentenceParticle", "allowShortSentenceTextReview", "cuttingOnly"} or request["version"] != 1:
+    if not allowed.issubset(request) or set(request) - allowed - {"alignmentHint", "requireTwoSided", "allowShortSentenceParticle", "allowShortSentenceTextReview", "cuttingOnly", "language"} or request["version"] != 1:
+        return 2
+    if "language" in request and request["language"] not in ("zh", "ja"):
         return 2
     if "cuttingOnly" in request and not isinstance(request["cuttingOnly"], bool):
         return 2
@@ -1762,7 +1791,7 @@ def process_request(request_file: str, model_provider=load_model) -> int:
                                     require_two_sided=request.get("requireTwoSided", False),
                                     allow_short_sentence_particle=request.get("allowShortSentenceParticle", False),
                                     allow_short_sentence_text_review=request.get("allowShortSentenceTextReview", False),
-                                    cutting_only=request.get("cuttingOnly", False))
+                                    cutting_only=request.get("cuttingOnly", False), language=request.get("language"))
         sf.write(paths["outputWav"], processed, RATE, subtype="PCM_16", format="WAV")
     except UnsafeGroup as error:
         code = str(error) if re.fullmatch(r"[a-z_]{1,80}", str(error)) else "analysis_failed"

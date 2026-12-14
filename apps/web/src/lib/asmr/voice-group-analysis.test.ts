@@ -41,7 +41,7 @@ const recognition = { ...validResult.recognition, stage: "source_alignment" as c
   alignment: { expected: "慢慢放松", recognizedPrefix: "慢慢放松", reason: "boundary_unlocatable" } };
 const endpointApiEnv = { ASMR_PLANNER_API_URL: "https://example.test/v1", ASMR_PLANNER_API_MODEL: "fixture-model", ASMR_PLANNER_API_KEY: "fixture-only" };
 
-function successfulSpawn(wav: Uint8Array, response: unknown = validResult, expectedText = "慢慢放松。", followingText = "", requireTwoSided?: boolean): VoiceAnalysisSpawn {
+function successfulSpawn(wav: Uint8Array, response: unknown = validResult, expectedText = "慢慢放松。", followingText = "", requireTwoSided?: boolean, language = "zh"): VoiceAnalysisSpawn {
   return vi.fn((_command, args, options) => {
     expect(options).toMatchObject({ shell: false, windowsHide: true, stdio: "ignore", env: { HF_HUB_OFFLINE: "1", TRANSFORMERS_OFFLINE: "1" } });
     expect(args.slice(-2, -1)).toEqual(["--request"]);
@@ -51,6 +51,7 @@ function successfulSpawn(wav: Uint8Array, response: unknown = validResult, expec
       expect(request.expectedText).toBe(expectedText);
       expect(request.followingText).toBe(followingText);
       expect(request.cuttingOnly).toBe(true);
+      expect(request.language).toBe(language);
       expect(request.requireTwoSided).toBeUndefined();
       void requireTwoSided;
       await writeFile(request.outputWav, wav);
@@ -64,6 +65,13 @@ function successfulSpawn(wav: Uint8Array, response: unknown = validResult, expec
 afterEach(() => vi.unstubAllEnvs());
 
 describe("cutting-only ASR protocol and acoustic safety", () => {
+  it.each([{ text: "少し休みましょう。", language: undefined }, { text: "大丈夫。", language: "ja" as const }])("sends Japanese ASR language for $text", async ({ text, language }) => {
+    const { input, readinessImpl } = await fixture();
+    const response = { ...validResult, recognition: { ...validResult.recognition, expectedText: text } };
+    const request = { ...input, expectedText: text, clauses: [text], language };
+    await expect(analyzeVoiceGroup(request, { readinessImpl, spawnImpl: successfulSpawn(input.wav, response, text, "", undefined, "ja") }))
+      .resolves.toHaveProperty("wav");
+  });
   it.each([0, .1, .5, 1])("accepts measured coverage %s without treating ASR text as content approval", async coverage => {
     const { input, readinessImpl } = await fixture();
     const response = { ...validResult, coverage, transcript: "完全不同", boundaryOnly: { ...validResult.boundaryOnly, alignmentSimilarity: .1 },

@@ -8,7 +8,9 @@ import {
   PlannerDraftSchema,
   PlannerSectionSchema,
   getPlannerPauseSeconds,
+  getPlannerDurationRange,
   getPlannerDurationSummary,
+  getPlannerSectionTiming,
   type PlannerBrief,
   type PlannerDraft,
   type PlannerSection,
@@ -225,6 +227,9 @@ function PlannerWorkspace({ projectId, source, onAdopt, cachedState, saveSession
   const readableCharacters = draft?.sections.reduce((sum, section) => sum + (section.kind === "silent" ? 0 : section.text.replace(/\s/g, "").length), 0) ?? 0;
   const nonSpeechCount = draft?.sections.filter(section => section.kind === "silent").length ?? 0;
   const durationSummary = draft ? getPlannerDurationSummary(draft) : undefined;
+  const durationRange = getPlannerDurationRange(draftBrief.durationSeconds);
+  const durationNote = durationSummary && (durationSummary.totalSeconds < durationRange.minimum ? "偏短"
+    : durationSummary.totalSeconds > durationRange.maximum ? "偏长" : "");
 
   function changeWorking(next: PlannerWorkingState) {
     const interrupted = !!requestRef.current;
@@ -488,7 +493,14 @@ function PlannerWorkspace({ projectId, source, onAdopt, cachedState, saveSession
           {draft && activeTab !== "templates" ? <div className="mt-2">
             <input aria-label="文案标题" className="w-full min-w-0 bg-transparent py-1 text-xl font-semibold leading-8 outline-none focus:ring-1 focus:ring-sky-300/25" value={draft.title} maxLength={120} onChange={(event) => updateDraft({ title: event.target.value })} />
             {activeTab === "script" ? <div className="mt-1 flex flex-wrap items-start justify-between gap-2">
-              <p className="text-[11px] leading-5 text-studio-muted">{draft.sections.length - nonSpeechCount} 条台词 · {readableCharacters} 字{nonSpeechCount > 0 ? ` · ${nonSpeechCount} 个无台词段` : ""}{durationSummary && draft.performanceVersion === 1 ? <span className="block">语言预计 {Math.round(durationSummary.speechSeconds)} 秒 · 无台词 {Number(durationSummary.nonSpeechSeconds.toFixed(1))} 秒 · 全片预计 {Math.round(durationSummary.totalSeconds)} 秒</span> : null}</p>
+              <p className="text-[11px] leading-5 text-studio-muted">
+                {draft.sections.length - nonSpeechCount} 条台词 · {readableCharacters} 字{nonSpeechCount > 0 ? ` · ${nonSpeechCount} 个无台词段` : ""}
+                {durationSummary && <span className="block">
+                  {draft.performanceVersion === 1 && `语言预计 ${durationSummary.speechSeconds} 秒 · 无台词 ${Number(durationSummary.nonSpeechSeconds.toFixed(2))} 秒 · `}
+                  全片预计 {Number(durationSummary.totalSeconds.toFixed(2))} 秒 · 目标 {draftBrief.durationSeconds} 秒
+                  {durationNote && <span className="ml-1 text-amber-200">（{durationNote}，可直接采用）</span>}
+                </span>}
+              </p>
               <details className="text-xs text-studio-muted"><summary className="cursor-pointer">文案操作</summary><div className="pt-2"><button className={buttonClass} onClick={() => editStructure((current) => normalizePlannerSemanticDraft(current, { preserveSectionPauses: true }))}>按语义整理短句</button></div></details>
             </div> : null}
           </div> : null}
@@ -503,10 +515,14 @@ function PlannerWorkspace({ projectId, source, onAdopt, cachedState, saveSession
             {draft.sections.map((section, index) => {
               const active = activeSectionId === section.id;
               const silent = section.kind === "silent";
+              const timing = getPlannerSectionTiming(section);
               const range = selection?.sectionId === section.id ? selection : null;
               const selectedText = range && range.start < range.end ? section.text.slice(range.start, range.end) : "";
               return <article key={section.id} data-planner-unit={section.id} data-planner-kind={silent ? "silent" : "speech"} className={`min-w-0 rounded-lg border-l-2 px-2 py-2 sm:px-3 ${active ? "border-sky-300/60 bg-sky-300/[0.045]" : "border-transparent hover:bg-white/[0.025]"}`}>
-                {silent ? <div className="mb-1 ml-9 flex flex-wrap items-center gap-2 text-[11px] text-violet-200"><span className="rounded border border-violet-300/20 bg-violet-300/10 px-1.5 py-0.5">无台词 · {purposeLabels[section.purpose ?? "asmr"]}</span><span>{section.durationSeconds ?? 0} 秒</span></div> : null}
+                {(silent || timing.seconds > timing.maximum) && <div className="mb-1 ml-9 flex flex-wrap items-center gap-2 text-[11px] text-violet-200">
+                  {silent && <><span className="rounded border border-violet-300/20 bg-violet-300/10 px-1.5 py-0.5">无台词 · {purposeLabels[section.purpose ?? "asmr"]}</span><span>{timing.seconds} 秒</span></>}
+                  {timing.seconds > timing.maximum && <span className="text-amber-200">{!silent && `台词预计 ${timing.seconds} 秒 · `}建议 {timing.maximum} 秒以内</span>}
+                </div>}
                 <div className="flex items-start gap-3"><button aria-label={`选择第 ${index + 1} 段`} aria-pressed={active} className="mt-2 w-6 shrink-0 text-left text-[10px] tabular-nums text-studio-muted/55" onClick={() => setActiveSectionId(section.id)}>{String(index + 1).padStart(2, "0")}</button><textarea aria-label={`第 ${index + 1} 段${silent ? "无台词内容" : "台词"}`} value={section.text} rows={1} maxLength={3000} placeholder={silent ? "写下这一段的动作、声音或等待…" : "写下一句台词…"} className="min-h-8 w-full min-w-0 resize-none overflow-y-auto rounded-sm bg-transparent py-1 text-[15px] leading-8 text-studio-text outline-none [field-sizing:content] focus:ring-0" onFocus={() => setActiveSectionId(section.id)} onSelect={(event) => captureSelection(section.id, event.currentTarget)} onClick={(event) => captureSelection(section.id, event.currentTarget)} onKeyUp={(event) => captureSelection(section.id, event.currentTarget)} onChange={(event) => updateSection(section.id, { text: event.target.value })} /></div>
                 {active ? <div className="ml-9 mt-2 space-y-3 border-t border-sky-300/10 pt-3">
                   <div className="flex flex-wrap items-center gap-1.5">

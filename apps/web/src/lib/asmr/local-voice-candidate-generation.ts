@@ -62,6 +62,7 @@ export async function generateLocalVoiceCandidate({ project, clip, config, voice
   const result = voiceOptions.generationMode === "long_text"
     ? await generateVoiceLongText({ text: clip.text, clipId: clip.id, projectId: project.project_id,
       sourceFingerprint, context, voicePackId: voiceOptions.voicePackId,
+      textLanguage: voiceOptions.textLanguage,
       referenceMode: voiceOptions.referenceMode, analysisProvider: voiceOptions.analysisProvider ?? "local", config, signal, onProgress,
       retryCandidate: retryCandidate ?? undefined, retryGroupIndex: longTextRetry?.groupIndex })
     : await generateCurrentClip();

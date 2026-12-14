@@ -9,6 +9,7 @@ import type { VoxCpm2RuntimeSession } from "./voxcpm2-runtime-session";
 import { getVoiceGenerationRoot } from "./voice-generation-recordings";
 import { VoiceAnalysisWorker, VoiceGroupAnalysisError, type VoiceAnalysisWorkerSpawn } from "./voice-analysis-worker";
 import { VoiceBoundaryOnlySchema, VoiceRecognitionSchema, isCuttingOnlyRecognition, type VoiceRecognition } from "./voice-recognition";
+import { inferVoiceTextLanguage, type VoiceTextLanguage } from "./voice-language";
 export { VoiceGroupAnalysisError } from "./voice-analysis-worker";
 
 type AnalysisChild = {
@@ -290,6 +291,7 @@ async function scriptPath() {
 
 export async function analyzeVoiceGroup(input: {
   wav: Uint8Array; expectedText: string; followingText?: string; clauses: string[];
+  language?: VoiceTextLanguage;
   // Paragraph cuts require independent recognition on both sides even when
   // the source text and coarse timestamps match exactly.
   requireTwoSided?: boolean;
@@ -337,6 +339,7 @@ async function analyzeVoiceGroupImpl(input: Parameters<typeof analyzeVoiceGroup>
       version: 1, inputWav: path.join(directory, "input.wav"), outputWav, outputJson,
       modelPath: runtime.modelPath, expectedText: input.expectedText,
       followingText: input.followingText ?? "", clauses: input.clauses, cuttingOnly: true,
+      language: input.language ?? inferVoiceTextLanguage(input.expectedText, input.followingText ?? "", ...input.clauses),
     }), "utf8");
     checkCancelled(input.signal);
     if (session?.onClose && !dependencies.spawnImpl && (workers.has(session) || shouldReuseVoiceAnalysis())) {

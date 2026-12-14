@@ -11,6 +11,7 @@ export const VoiceGenerationOptionsSchema = z.object({
   referenceMode: VoiceReferenceModeSchema,
   generationMode: z.enum(["clip", "long_text", "paragraph"]),
   analysisProvider: z.enum(["local", "api"]).optional(),
+  textLanguage: z.enum(["auto", "zh", "ja"]).optional(),
 }).strict();
 
 export type VoiceGenerationOptions = z.infer<typeof VoiceGenerationOptionsSchema>;

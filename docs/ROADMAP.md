@@ -1,10 +1,16 @@
 # ASMR Director 固定 Roadmap
 
-Last updated: 2026-11-06
+Last updated: 2026-12-14
 
 本文件是项目顶层路线的唯一硬来源。`docs/AI_HANDOFF.md` 可以总结当前状态，`docs/project-archive.md` 可以记录历史，但它们都不能定义一套与本文件竞争的路线。
 
 ## 当前优先级
+
+2026-12-14 将本机启动脚本、文案时长提示和中日语人声功能一并归档到当前开发分支。仍属 Audio Quality V1，其他暂停项和顶层路线保持。[发布范围与验证](records/2026-12-14-studio-publication.md)。
+
+2026-12-14 完成 Audio Quality V1 的中日语参考上传与日语切分并部署到 3001：明确添加入口、保存录音语言、独立台词语言、日语窗口补句与 ASR；日语强切采用词间低能量点，保留原音并只新增候选。450 Web、192 Python、构建和真实中日录音验证通过，实际整段入口得到三段日语候选。其他暂停项和顶层路线保持。[实现、验收与恢复](records/2026-12-14-reference-upload-and-japanese.md)。
+
+2026-11-19 完成 Audio Quality V1 的文案时长提示修改。结构和内容完整的偏短、偏长草稿直接显示，界面提供预计时长、原目标和单段建议，采用由用户决定。3001 已启用，详情见[验收与恢复记录](records/2026-11-19-planner-duration-preview.md)。
 
 2026-11-06 发布 Audio Quality V1 的动作声音接续、批跑追加版本和新建工程修复。连续的触发声按前后实际响度衔接，接续台词段用两路音频分别参考口型与动作。下一项验收是用已有 64 秒试跑包在生成机复核木盘敲击的画面和听感。[本次发布与复测入口](records/2026-11-06-asmr-dual-audio-publication.md)。
 

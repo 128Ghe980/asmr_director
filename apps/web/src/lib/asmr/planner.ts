@@ -104,12 +104,28 @@ export function estimatePlannerSpeechDuration(text: string): number {
   return Math.max(2, Math.ceil(spokenCharacters / 2.8 + punctuationCount * 0.35));
 }
 
+export function getPlannerDurationRange(targetSeconds: number) {
+  return { minimum: targetSeconds * 4 / 5, maximum: targetSeconds * 6 / 5 };
+}
+
+export function getPlannerSilentDurationLimit(purpose: unknown): number {
+  return purpose === "transition" ? 10 : purpose === "interaction" ? 5 : 15;
+}
+
+export function getPlannerSectionTiming(section: PlannerSection) {
+  if (section.kind === "silent") {
+    return { seconds: section.durationSeconds ?? 0, maximum: getPlannerSilentDurationLimit(section.purpose) };
+  }
+  return { seconds: section.text.trim() ? estimatePlannerSpeechDuration(section.text) : 0, maximum: 15 };
+}
+
 /** Approximate speech plus explicit performance time; adopted WAVs replace estimates. */
 export function getPlannerDurationSummary(draft: PlannerDraft) {
   let speechSeconds = 0, nonSpeechSeconds = 0, pauses = 0;
   for (const section of draft.sections) {
-    if (section.kind === "silent") nonSpeechSeconds += section.durationSeconds ?? 0;
-    else speechSeconds += section.text.trim() ? estimatePlannerSpeechDuration(section.text) : 0;
+    const { seconds } = getPlannerSectionTiming(section);
+    if (section.kind === "silent") nonSpeechSeconds += seconds;
+    else speechSeconds += seconds;
     if (draft.performanceVersion !== 1) pauses += getPlannerPauseSeconds(section);
   }
   return { speechSeconds, nonSpeechSeconds, totalSeconds: speechSeconds + nonSpeechSeconds + pauses };

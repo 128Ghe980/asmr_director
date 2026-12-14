@@ -17,6 +17,7 @@ import { VoiceGenerationContextSchema, type VoiceGenerationContext } from "./voi
 import { VoiceRecognitionSchema, isCuttingOnlyRecognition, type VoiceContentComparison, type VoiceRecognition } from "./voice-recognition";
 import { getLocalStorageError } from "./local-storage-error";
 import { getVoiceReviewWarning as reviewMessage, getVoiceContentDifferenceWarning } from "./voice-review-warning";
+import { resolveVoiceTextLanguage, type VoiceTextLanguageOption } from "./voice-language";
 
 export type VoiceGenerationProgress = { progress: number; message: string };
 type GroupAudio = { wav: Uint8Array; leadingQuietMs: number; trailingQuietMs: number };
@@ -65,6 +66,7 @@ type LongTextInput = {
   onProgress?: (progress: VoiceGenerationProgress) => void;
   retryCandidate?: AudioCandidate; retryGroupIndex?: number;
   context?: VoiceGenerationContext;
+  textLanguage?: VoiceTextLanguageOption;
 };
 type Dependencies = {
   plan?: typeof planVoiceLongText; generate?: typeof generateVoxCpm2; analyze?: typeof analyzeVoiceGroup;
@@ -117,11 +119,13 @@ export async function generateVoiceLongText(input: LongTextInput, deps: Dependen
         }
         const plan = prior?.plan ?? (context
           ? createSemanticVoiceLongTextPlan(input.text, context)
-          : await (deps.plan ?? planVoiceLongText)({ text: input.text, analysisProvider: input.analysisProvider, signal }));
+          : await (deps.plan ?? planVoiceLongText)({ text: input.text, analysisProvider: input.analysisProvider, textLanguage: input.textLanguage, signal }));
         if (plan.clauses.join("") !== input.text.trim()) throw new VoxCpm2Error("分组内容与当前文案不一致，请重新生成。", 400);
         check();
         let targets: ReturnType<typeof buildLongTextInputs>;
-        try { targets = buildLongTextInputs(plan, context); }
+        const textLanguage = resolveVoiceTextLanguage(input.textLanguage, ...plan.clauses, ...(context?.followingClauses ?? []));
+        if (prior?.textLanguage && prior.textLanguage !== textLanguage) throw new VoxCpm2Error("原候选与当前台词语言不匹配，请重新生成。", 400);
+        try { targets = buildLongTextInputs(plan, context, prior ? prior.textLanguage ?? "zh" : textLanguage); }
         catch { throw new VoxCpm2Error("文案分组或加上停顿标点后的输入超出限制，请拆分片段后再生成。", 400); }
         if (prior && (prior.groups.length !== targets.length || targets.some((target, index) => {
           const group = prior.groups[index];
@@ -165,7 +169,9 @@ export async function generateVoiceLongText(input: LongTextInput, deps: Dependen
             check();
             if (!ready.available || analysisUnavailable) throw new VoiceGroupAnalysisError("录音检查暂不可用", 503, "analysis_unavailable");
             analysis = await (deps.analyze ?? analyzeVoiceGroup)({ wav: take.wav, expectedText: target.expectedText,
-              followingText: target.followingText, clauses: target.clauses, config: input.config, signal }, { runtimeSession });
+              followingText: target.followingText, clauses: target.clauses,
+              language: textLanguage,
+              config: input.config, signal }, { runtimeSession });
             recognition = analysis.recognition;
             check();
             decodePcmWav(analysis.wav);
@@ -274,7 +280,10 @@ export async function generateVoiceLongText(input: LongTextInput, deps: Dependen
         await finishPending();
         progress(94, "正在连接语音与停顿");
         const assembled = assembleVoiceGroups(audioGroups, chooseGroupPauses(metadata));
-        const longText = VoiceLongTextResultSchema.parse({ version: 1, analysisProvider: plan.provider, analysisModel: plan.model, plan, ...(context ? { context } : {}),
+        const longText = VoiceLongTextResultSchema.parse({ version: 1,
+          // Old recordings retain their original Chinese padding recipe during rerolls.
+          ...(prior && !prior.textLanguage ? {} : { textLanguage }),
+          analysisProvider: plan.provider, analysisModel: plan.model, plan, ...(context ? { context } : {}),
           ...(input.retryCandidate ? { baseCandidateId: input.retryCandidate.candidateId, rerolledGroup: input.retryGroupIndex } : {}),
           groups: metadata, joins: assembled.joins, loudnessGainDb: assembled.loudnessGainDb, asrModel });
         for (const group of metadata) {
@@ -291,7 +300,7 @@ export async function generateVoiceLongText(input: LongTextInput, deps: Dependen
         progress(98, "正在保存长文候选");
         return { wav: assembled.wav, provenance: { ...firstProvenance!, seed: metadata[0].seed,
           runtimeVersion: metadata[0].runtimeVersion, referenceIdentity: metadata[0].referenceIdentity,
-          generationMode: "long_text", longText,
+          generationMode: "long_text", textLanguage, longText,
           parameters: { ...metadata[0].parameters, groupCount: metadata.length, normalization: "whole_active_rms_-27dBFS", padding: "fixed_neutral",
             pipeline: overlap ? "overlap" : "serial", automaticQualityRetries: 0, totalTimeoutMs: deps.timeoutMs ?? 30 * 60 * 1000 } },
           qualityWarnings: [...new Set(warnings)] };

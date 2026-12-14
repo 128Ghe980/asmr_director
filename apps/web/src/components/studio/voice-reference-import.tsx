@@ -155,6 +155,7 @@ export function VoiceReferenceImport({ disabled, onImported, onCatalogRefresh, o
     audioRef.current?.pause(); segmentPlaying.current = false;
     const body = new FormData();
     body.set("file", file); body.set("name", name.trim()); body.set("promptText", promptText.trim());
+    body.set("language", language);
     body.set("startSeconds", String(startSeconds)); body.set("durationSeconds", String(durationSeconds));
     try {
       const response = await fetch("/api/voice-references", { method: "POST", body, signal: active.controller.signal });
@@ -224,10 +225,10 @@ export function VoiceReferenceImport({ disabled, onImported, onCatalogRefresh, o
   }
 
   return <div className="min-w-0 space-y-2">
-    <div aria-label="参考声音工具栏" className={`flex min-w-0 items-center gap-2 ${compactToolbar ? "flex-nowrap" : "flex-wrap"}`}>
+    <div aria-label="参考声音工具栏" className={`flex min-w-0 items-center gap-2 ${compactToolbar ? "flex-wrap @[28rem]/reference:flex-nowrap" : "flex-wrap"}`}>
       {toolbarContent}
       <div className={`flex flex-none items-center gap-1.5 ${compactToolbar ? "ml-auto" : ""}`}>
-        <button type="button" aria-label="添加参考音频" title="添加参考音频" className={`${compactToolbar ? compactButtonClass : buttonClass} text-sky-100`} aria-expanded={open} aria-controls="voice-reference-import-form" disabled={locked} onClick={() => { audioRef.current?.pause(); segmentPlaying.current = false; setOpen(!open); }}>{compactToolbar ? <><Plus aria-hidden="true" size={14} /><span className="hidden @[35rem]/reference:inline">添加</span></> : "添加参考音频"}</button>
+        <button type="button" aria-label="添加参考音频" title="添加参考音频" className={`${compactToolbar ? compactButtonClass : buttonClass} text-sky-100`} aria-expanded={open} aria-controls="voice-reference-import-form" disabled={locked} onClick={() => { audioRef.current?.pause(); segmentPlaying.current = false; setOpen(!open); }}>{compactToolbar ? <><Plus aria-hidden="true" size={14} /><span>添加<span className="hidden @[35rem]/reference:inline">参考音频</span></span></> : "添加参考音频"}</button>
         <button type="button" aria-label="刷新参考列表" title="刷新参考列表" className={`${compactToolbar ? compactButtonClass : buttonClass} text-studio-muted`} disabled={locked} onClick={() => void refreshCatalog()}>{compactToolbar ? <RefreshCw aria-hidden="true" size={14} /> : "刷新参考列表"}</button>
       </div>
     </div>
@@ -266,7 +267,7 @@ export function VoiceReferenceImport({ disabled, onImported, onCatalogRefresh, o
       }}>试听所选片段</button> : null}
       <div className="flex min-w-0 flex-wrap items-end gap-2">
         <label className="block min-w-0 flex-1 space-y-1.5 text-xs text-studio-muted"><span>录音语言</span><select aria-label="参考音频语言" value={language} disabled={fieldsLocked} className={fieldClass} onChange={(event) => { invalidateTranscription("录音语言已改变，请重新识别或校对原话。"); setLanguage(event.target.value as ReferenceLanguage); }}>
-          <option value="zh">中文</option><option value="en">英语</option><option value="ja">日语</option><option value="ko">韩语</option>
+          <option value="zh">中文</option><option value="ja">日语</option><option value="en">英语</option><option value="ko">韩语</option>
         </select></label>
         <button type="button" className={`${buttonClass} text-sky-100`} disabled={locked || !file || !intervalValid} onClick={() => void transcribe()}>识别所选片段文字</button>
       </div>

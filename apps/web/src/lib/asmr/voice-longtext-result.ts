@@ -7,6 +7,7 @@ const PauseClass = z.enum(["short", "medium", "long"]);
 const Scalar = z.union([z.string(), z.number().finite(), z.boolean(), z.null()]);
 export const VoiceLongTextResultSchema = z.object({
   version: z.literal(1),
+  textLanguage: z.enum(["zh", "ja"]).optional(),
   analysisProvider: z.string().min(1),
   analysisModel: z.string().optional(),
   context: VoiceGenerationContextSchema.optional(),
@@ -39,7 +40,7 @@ export const VoiceLongTextResultSchema = z.object({
     cutEndSeconds: z.number().positive(),
     attempts: z.number().int().positive(),
     checkStatus: z.enum(["passed", "review"]).optional(),
-    segmentationMethod: z.enum(["ctc_forced", "whole_recording"]).optional(),
+    segmentationMethod: z.enum(["ctc_forced", "asr_word_forced", "whole_recording"]).optional(),
     diagnosticCode: z.string().min(1).max(120).regex(/^[a-z0-9_]+$/).optional(),
     runtimeVersion: z.string().optional(),
     referenceIdentity: z.string().optional(),

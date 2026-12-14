@@ -85,40 +85,29 @@ describe("pantomime planner contract", () => {
     }
   });
 
-  it.each([true, false])("repairs the whole performance without requiring a silent remainder (pantomime=%s)", async enabled => {
+  it.each([true, false])("preserves a complete short performance without expanding its gestures (pantomime=%s)", async enabled => {
     const speech = { ...section, id: "speech", kind: "speech" as const, purpose: "dialogue" as const,
       text: "我替你稍微整理一下，你看着这里就好，不用一直低着头。", durationSeconds: undefined };
-    const incomplete = { ...draft, sections: [speech, { ...section, durationSeconds: 8 }] };
-    const corrected = { ...draft, sections: [
-      ...Array.from({ length: 6 }, (_, index) => ({ ...speech, id: `speech_${index}` })),
-      ...Array.from({ length: 4 }, (_, index) => ({ ...section, id: `gesture_${index}`, durationSeconds: 8 })),
-    ] };
+    const original = { ...draft, sections: [speech, { ...section, durationSeconds: 8 }] };
     const currentBrief = { ...brief, theme: "替听者整理领子，配合空手动作与柔和拟音", durationSeconds: 120,
       referenceTemplate: { ...template, ...(enabled ? {} : { version: 2, visualPerformance: undefined }) } };
-    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(reply(incomplete)).mockResolvedValueOnce(reply(corrected));
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(reply(original));
     const result = await runPlanner({ action: "generate", provider: "ollama", brief: currentBrief }, { env: {}, fetchImpl });
-    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(fetchImpl).toHaveBeenCalledOnce();
     if (!("draft" in result)) throw new Error("Expected draft");
-    expect(getPlannerDurationSummary(result.draft)).toEqual(getPlannerDurationSummary(corrected));
-    expect(incomplete.sections[1].durationSeconds).toBe(8);
-    const messages = JSON.parse(String(fetchImpl.mock.calls[1][1]?.body)).messages, repair = messages.at(-1).content;
-    expect(messages.at(-1).role).toBe("user");
-    expect(repair).toContain(ASMR_SOUND_SPATIAL_CREATION_CHECKLIST);
-    expect(repair).toContain("允许96至144秒");
-    expect(repair).toContain("自然交流");
-    expect(repair).toContain("不得把时间差额硬塞给少数silent段");
-    expect(repair).toContain("不延长或重复一个简单动作");
-    expect(messages[0].content).not.toContain("得到必须实际分配给silent.durationSeconds的总额");
-    expect(repair).not.toContain("silent.durationSeconds实际应合计");
+    expect(result.draft.sections.map(({ kind, text, durationSeconds }) => ({ kind, text, durationSeconds })))
+      .toEqual(original.sections.map(({ kind, text, durationSeconds }) => ({ kind, text, durationSeconds })));
+    expect(getPlannerDurationSummary(result.draft)).toEqual(getPlannerDurationSummary(original));
   });
 
   it("does not add a silent allocation instruction when the user explicitly requests speech only", async () => {
     const speech = { ...section, id: "speech", kind: "speech" as const, purpose: "dialogue" as const,
       text: "我替你稍微整理一下，你看着这里就好，不用一直低着头。", durationSeconds: undefined };
-    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(reply({ ...draft, sections: [speech] }))
-      .mockResolvedValueOnce(reply({ ...draft, sections: Array.from({ length: 10 }, (_, index) => ({ ...speech, id: `speech_${index}` })) }));
-    await runPlanner({ action: "generate", provider: "ollama", brief: { ...brief, durationSeconds: 120, theme: "纯对白的近距离陪伴" } }, { env: {}, fetchImpl });
-    const messages = JSON.parse(String(fetchImpl.mock.calls[1][1]?.body)).messages;
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(reply({ ...draft, sections: [speech] }));
+    const result = await runPlanner({ action: "generate", provider: "ollama", brief: { ...brief, durationSeconds: 120, theme: "纯对白的近距离陪伴" } }, { env: {}, fetchImpl });
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    expect("draft" in result && result.draft.sections.map(section => section.kind)).toEqual(["speech"]);
+    const messages = JSON.parse(String(fetchImpl.mock.calls[0][1]?.body)).messages;
     expect(messages[0].content).not.toContain("得到必须实际分配给silent.durationSeconds的总额");
     expect(messages.at(-1).content).not.toContain("精确时间核对");
   });

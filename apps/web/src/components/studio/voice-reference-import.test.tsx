@@ -40,6 +40,16 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe("reference audio import", () => {
+  it("keeps an add label in the compact toolbar and lists Chinese and Japanese first", () => {
+    render(<VoiceReferenceImport {...props()} compactToolbar />);
+    const button = screen.getByRole("button", { name: "添加参考音频" });
+    expect(button.textContent).toBe("添加参考音频");
+    expect([...button.children].find(child => child.textContent?.startsWith("添加"))?.classList.contains("hidden")).toBe(false);
+    fireEvent.click(button);
+    const languages = screen.getByLabelText("参考音频语言") as HTMLSelectElement;
+    expect([...languages.options].slice(0, 2).map(option => [option.value, option.text])).toEqual([["zh", "中文"], ["ja", "日语"]]);
+  });
+
   it("starts with an eight-second suggestion without changing explicit longer selections", () => {
     render(<VoiceReferenceImport {...props()} />); choose();
     expect((screen.getByLabelText("参考片段长度") as HTMLInputElement).value).toBe("8");
@@ -66,6 +76,7 @@ describe("reference audio import", () => {
     expect(body.get("file")).toBeInstanceOf(File);
     expect(body.get("name")).toBe("正太音"); expect(body.get("startSeconds")).toBe("17.5");
     expect(body.get("durationSeconds")).toBe("12"); expect(body.get("promptText")).toBe("这就是所选片段的原话。");
+    expect(body.get("language")).toBe("zh");
     expect(input.onBusyChange).toHaveBeenLastCalledWith(true); expect(saveButton().disabled).toBe(true);
     await act(async () => pending.resolve(Response.json(result())));
     await waitFor(() => expect(input.onImported).toHaveBeenCalledWith(result()));
@@ -227,6 +238,7 @@ describe("reference audio transcription", () => {
     await waitFor(() => expect(input.onImported).toHaveBeenCalledOnce());
     expect(pending.fetchMock.mock.calls[1][0]).toBe("/api/voice-references");
     expect((pending.fetchMock.mock.calls[1][1]!.body as FormData).get("promptText")).toBe("おかえりなさい。");
+    expect((pending.fetchMock.mock.calls[1][1]!.body as FormData).get("language")).toBe("ja");
   });
 
   it("requires a valid source interval but no voice name to recognize, and respects admission locks", () => {

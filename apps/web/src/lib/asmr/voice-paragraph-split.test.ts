@@ -35,6 +35,14 @@ function analysis(input: { wav: Uint8Array; expectedText: string; followingText?
 }
 
 describe("cutting-only paragraph PCM splitting", () => {
+  it("keeps Japanese through the last kanji-only clause and honors explicit language", async () => {
+    for (const [texts, textLanguage] of [[["少し休みましょう。", "大丈夫。"], undefined], [["安心。", "大丈夫。"], "ja"]] as const) {
+      const analyze = vi.fn(async input => analysis(input));
+      const segments = await splitVoiceParagraph({ wav: source(), targets: texts.map((text, index) => ({ text, clipId: String(index) })), config, textLanguage }, { analyze });
+      expect(segments).toHaveLength(2);
+      expect(analyze.mock.calls.map(([input]) => input.language)).toEqual(["ja", "ja"]);
+    }
+  });
   it("partitions the original PCM and every natural pause without text certification or extra confirmation", async () => {
     const wav = source();
     const analyze = vi.fn(async input => analysis(input));

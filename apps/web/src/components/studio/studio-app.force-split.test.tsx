@@ -39,12 +39,12 @@ vi.mock("./editor-panels", () => ({ EditorPanels: ({ children }: { children: Rea
 const catalog = { providers: [{ id: "voxcpm2", label: "VoxCPM2", available: true, defaultReferenceId: "soft_zh",
   references: [{ id: "soft_zh", label: "原参考声音", referenceModes: ["with_reference_text"] }], longText: { available: true, apiConfigured: true } }] };
 
-function fixture(mode: "short" | "paragraph" = "short") {
+function fixture(mode: "short" | "paragraph" = "short", japanese = false) {
   const base = structuredClone(demoProject);
   base.project_id = "force_split_project"; base.duration = 5;
   base.emotion_curve = [{ start: 0, end: 5, emotion: "gentle" }];
   base.timeline.tracks = base.timeline.tracks.map(track => track.track_type === "voice" ? { ...track,
-    clips: track.clips.slice(0, 2).map((clip, index) => ({ ...clip, text: index ? "先坐。" : "回来啦。", start: index ? 3 : 0, duration: index ? 2 : 3,
+    clips: track.clips.slice(0, 2).map((clip, index) => ({ ...clip, text: japanese ? (index ? "大丈夫。" : "少し休みましょう。") : (index ? "先坐。" : "回来啦。"), start: index ? 3 : 0, duration: index ? 2 : 3,
       pause_after: 0, semantic_unit: true, asset: { asset_id: "keep_" + index, uri: "asset://clip/keep_" + index, duration: index ? 2 : 3 },
       generation: { ...clip.generation, status: "asset_generated" as const } })) } : { ...track, clips: [] });
   const initialized = ensureSpeechWorkspaces(base);
@@ -55,7 +55,7 @@ function fixture(mode: "short" | "paragraph" = "short") {
   const context = mode === "short" ? getVoiceGenerationContext(project, voice.id) : undefined;
   const paragraphContext = mode === "paragraph" ? getVoiceParagraphContext(project, voice.id)! : undefined;
   const recognition = { analysisMode: "cutting_only" as const, stage: "boundary_check" as const, expectedText: voice.text,
-    followingText: "先坐。", sourceTranscript: "回来先坐", targetTranscript: "回来",
+    followingText: japanese ? "大丈夫。" : "先坐。", sourceTranscript: "回来先坐", targetTranscript: "回来",
     alignment: { expected: "回来啦", recognizedPrefix: "回来", reason: "no_verified_quiet_cut" } };
   const asset = { assetId: "source_original", uri: "asset://clip/source_original", duration: 5 };
   const candidate = AudioCandidateSchema.parse(makeVoiceCandidateFixture({ projectId: project.project_id, clipId: voice.id, asset,
@@ -188,6 +188,24 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 describe("StudioApp automatic force splitting of failed saved candidates", () => {
+  it("accepts Japanese word-timed candidates without repeated forcing or automatic adoption", async () => {
+    const { project, candidate, paragraphContext } = fixture("paragraph", true);
+    const result = forced(candidate, project), receipt = result.provenance.forcedSegmentation!;
+    receipt.method = "asr_word_forced";
+    receipt.alignments = [{ method: "asr_word_forced", mode: "paragraph", groupIndex: 0, sourceAssetId: "source_original",
+      sourceSha256: "a".repeat(64), inputTextSha256: "b".repeat(64), sampleRate: 48_000, sourceFrames: 240_000,
+      contentVerified: false, modelId: "faster-whisper-large-v3/cpu/int8", language: "ja", cutFrames: [144_000],
+      sourceTranscript: paragraphContext!.text, words: [{ text: paragraphContext!.clips[0].text, start: .1, end: 2.8 },
+        { text: paragraphContext!.clips[1].text, start: 3.2, end: 4.8 }],
+      boundaries: [{ leftWordIndex: 0, rightWordIndex: 1, targetSimilarity: 1, followingSimilarity: 1,
+        selection: { method: "gap_energy", searchStartFrame: 134400, searchEndFrame: 153600, energyStartFrame: 143760,
+          energyEndFrame: 144240, rmsDbfs: -40, zeroCrossing: true } }] }];
+    const mock = api(candidate); await mount(project); await mock.complete(AudioCandidateSchema.parse(result));
+    await waitFor(() => expect(screen.getByText("已强制切分，待试听")).toBeTruthy());
+    await act(async () => {});
+    expect(mock.posts).toHaveLength(1);
+    expect(current()).toEqual(project); noGeneration(mock);
+  });
   it("serializes eligible candidates across clips while preserving the selected clip and adopted audio", async () => {
     const { project, candidate } = fixture();
     const second = candidateForSecondClip(candidate, project);
