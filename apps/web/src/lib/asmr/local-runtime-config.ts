@@ -19,7 +19,8 @@ export type LocalRuntimeConfig = {
   spatialHrtfPath?: string;
 };
 
-const defaultRuntimeRoot = "D:\\CodexWorkplace\\asmr_director_runtime";
+// Keep the offline test/development fallback inside the working directory.
+const developmentRuntimeRoot = path.resolve(".local", "tmp", "runtime");
 
 type RuntimeEnv = Partial<
   Record<
@@ -46,7 +47,10 @@ type RuntimeEnv = Partial<
 export function getLocalRuntimeConfig(
   env: RuntimeEnv = process.env as RuntimeEnv,
 ): LocalRuntimeConfig {
-  const runtimeRoot = env.ASMR_DIRECTOR_RUNTIME_ROOT ?? defaultRuntimeRoot;
+  if (!env.ASMR_DIRECTOR_RUNTIME_ROOT && process.env.NODE_ENV === "production") {
+    throw new Error("请通过部署启动器配置 ASMR_DIRECTOR_RUNTIME_ROOT。");
+  }
+  const runtimeRoot = env.ASMR_DIRECTOR_RUNTIME_ROOT || developmentRuntimeRoot;
 
   return {
     runtimeRoot,

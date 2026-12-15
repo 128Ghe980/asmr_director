@@ -1,0 +1,80 @@
+{
+  "version": 1,
+  "files": [
+    {
+      "path": "voxcpm2/voxcpm2-cli.exe",
+      "size": 198381568,
+      "sha256": "feba01044885d494bb428ec61d9db9626f728a482dc8fc51a84b6dbf5fec4c80"
+    },
+    {
+      "path": "voxcpm2/VoxCPM2-BaseLM-Q8_0.gguf",
+      "size": 1727309920,
+      "sha256": "0113177abd11303503bf0b705e1613ec5f0a8508cc74a7dfd0f99312b962a962"
+    },
+    {
+      "path": "voxcpm2/VoxCPM2-Acoustic-F16.gguf",
+      "size": 1825096352,
+      "sha256": "5bde898488ad635ff55d24da53543768fa33d5e5cdc538ce190e5ef831038e85"
+    },
+    {
+      "path": "spatial/subj_A.sofa",
+      "size": 2820693,
+      "sha256": "b7d8215a3bf35ddf216b98ac029c274c683ae38138abac5bff7a9c5afa4e2a4c"
+    },
+    {
+      "path": "faster-whisper-large-v3/config.json",
+      "size": 2394,
+      "sha256": "a9306624f5ec14270a014b647e5c316b6e03a662c369758d1b90697a7b0655b9"
+    },
+    {
+      "path": "faster-whisper-large-v3/model.bin",
+      "size": 3087284237,
+      "sha256": "69f74147e3334731bc3a76048724833325d2ec74642fb52620eda87352e3d4f1"
+    },
+    {
+      "path": "faster-whisper-large-v3/preprocessor_config.json",
+      "size": 340,
+      "sha256": "7ccc62c6f2765af1f3b46c00c9b5894426835a05021c8b9c01eecb6dfb542711"
+    },
+    {
+      "path": "faster-whisper-large-v3/tokenizer.json",
+      "size": 2480617,
+      "sha256": "6d8cbd7cd0d8d5815e478dac67b85a26bbe77c1f5e0c6d76d1ce2abc0e5f21ca"
+    },
+    {
+      "path": "faster-whisper-large-v3/vocabulary.json",
+      "size": 1068114,
+      "sha256": "c69260f2ab26d659b7c398f9a2b2b48ed0df16c3b47d7326782fd9cba71690c1"
+    },
+    {
+      "path": "forced-alignment/config.json",
+      "size": 1567,
+      "sha256": "9af98614e322a5300c75605227d93c98af0c8f78754aba1dfc279166688afddd"
+    },
+    {
+      "path": "forced-alignment/preprocessor_config.json",
+      "size": 158,
+      "sha256": "c403ce09975b90dff0dd8302c42d422e9de1f166cd7772df23490069893cb0cf"
+    },
+    {
+      "path": "forced-alignment/pytorch_model.bin",
+      "size": 1276296151,
+      "sha256": "de031fd4b29e0c0667e5346450fadfe1326c89936b888b59c4ede608db763ee4"
+    },
+    {
+      "path": "forced-alignment/README.md",
+      "size": 7722,
+      "sha256": "9b14283ce428f729bfbf8a82313f61e76d83c760b5a72f2fadf516523ff412b7"
+    },
+    {
+      "path": "forced-alignment/special_tokens_map.json",
+      "size": 85,
+      "sha256": "bb7068de1150661a10b55f9e4b12a0e77af8bf91f5e45e1b58afaf1d0e17f675"
+    },
+    {
+      "path": "forced-alignment/vocab.json",
+      "size": 44357,
+      "sha256": "33fea3444869c2cd2433f59da079b04ce91515f946d21fe1b0ff3825398bcec7"
+    }
+  ]
+}

@@ -1,10 +1,12 @@
 # ASMR Director 固定 Roadmap
 
-Last updated: 2026-12-14
+Last updated: 2026-12-15
 
 本文件是项目顶层路线的唯一硬来源。`docs/AI_HANDOFF.md` 可以总结当前状态，`docs/project-archive.md` 可以记录历史，但它们都不能定义一套与本文件竞争的路线。
 
 ## 当前优先级
+
+2026-12-15 在 Audio Quality V1 下为独立生产主机准备部署分支和私有音频资源包。原机完成隔离安装、构建、启动和参考音频读取。新机使用空工程，真实 H3 验收待在目标主机进行，顶层路线和其他暂停项保持。[部署记录](records/2026-12-15-production-deployment.md)。
 
 2026-12-14 将本机启动脚本、文案时长提示和中日语人声功能一并归档到当前开发分支。仍属 Audio Quality V1，其他暂停项和顶层路线保持。[发布范围与验证](records/2026-12-14-studio-publication.md)。
 

@@ -1,15 +1,15 @@
 import path from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { getLocalRuntimeConfig } from "./local-runtime-config";
 
 describe("local runtime config", () => {
-  it("uses D drive runtime defaults", () => {
+  it("isolates the development fallback from production machines", () => {
     const config = getLocalRuntimeConfig({});
 
     expect(config.runtimeRoot).toBe(
-      "D:\\CodexWorkplace\\asmr_director_runtime",
+      path.resolve(".local", "tmp", "runtime"),
     );
     expect(config.gptSovitsBaseUrl).toBe("http://127.0.0.1:9880");
     expect(config.voxcpm2ProfilePath).toBe(path.join(config.runtimeRoot, "audio-quality-v1", "voxcpm2", "profile.json"));
@@ -18,7 +18,7 @@ describe("local runtime config", () => {
     expect(config.spatialHrtfPath).toBe(path.join(config.runtimeRoot, "audio-quality-v1", "hrtf", "viking", "subj_A.sofa"));
     expect(config.voicePackPath).toBe(
       path.join(
-        "D:\\CodexWorkplace\\asmr_director_runtime",
+        path.resolve(".local", "tmp", "runtime"),
         "voice-packs",
         "default",
         "voice-pack.json",
@@ -26,7 +26,7 @@ describe("local runtime config", () => {
     );
     expect(config.clipAssetRoot).toBe(
       path.join(
-        "D:\\CodexWorkplace\\asmr_director_runtime",
+        path.resolve(".local", "tmp", "runtime"),
         "assets",
         "clips",
         "app",
@@ -34,12 +34,22 @@ describe("local runtime config", () => {
     );
     expect(config.mixAssetRoot).toBe(
       path.join(
-        "D:\\CodexWorkplace\\asmr_director_runtime",
+        path.resolve(".local", "tmp", "runtime"),
         "assets",
         "mixes",
         "app",
       ),
     );
+  });
+
+  it("requires an explicit production data location", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    try {
+      expect(() => getLocalRuntimeConfig({})).toThrow("ASMR_DIRECTOR_RUNTIME_ROOT");
+      expect(getLocalRuntimeConfig({ ASMR_DIRECTOR_RUNTIME_ROOT: "E:/studio" }).runtimeRoot).toBe("E:/studio");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("allows explicit runtime overrides", () => {

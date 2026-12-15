@@ -4,7 +4,11 @@
 
 路线和恢复上下文见仓库根目录 `docs/ROADMAP.md`、`docs/AI_HANDOFF.md`。Planner 设计见 `docs/superpowers/specs/2026-09-07-llm-planner-v1-design.zh.md`。
 
-## 启动
+## 生产部署
+
+新机请先读[部署手册](../../docs/DEPLOYMENT.md)。生产版通过根目录的 `启动工作台.cmd` 加载本机配置。下文记录的原开发机盘符和旧构建目录只用于了解历史环境。
+
+## 开发启动
 
 在仓库根目录执行：
 
@@ -13,9 +17,9 @@ npm.cmd install --prefix apps/web
 npm.cmd run dev --prefix apps/web -- --port 3001 --hostname 127.0.0.1 --webpack
 ```
 
-打开 [本地工作台](http://127.0.0.1:3001)。本机已有工程使用这个地址；工程库、策划稿和声音选择保存在当前浏览器的 localStorage，按浏览器配置、协议、主机名与端口隔离。Chrome 与 Codex 内置浏览器即使访问同一地址，也各有自己的工程库，当前不会自动同步。需要转移某个工程时，在原浏览器打开该工程并“导出”，再在另一个浏览器“导入 JSON”；导出文件只包含当前工程，不包含整个工程库。改为3000或localhost会读到另一份项目库，不会迁移原工程。端口占用时先确认是否已有本平台服务；需要换地址时先从原地址导出工程。Windows 本环境使用 Webpack；已有 SWC 原生绑定警告可由 WASM 回退处理，以命令退出状态为准。
+打开 [本地工作台](http://127.0.0.1:3001)。本机已有工程使用这个地址；工程库保存在当前浏览器的 IndexedDB，localStorage 提供回退并保存策划稿和声音选择，按浏览器配置、协议、主机名与端口隔离。Chrome 与 Codex 内置浏览器即使访问同一地址，也各有自己的工程库，当前不会自动同步。需要转移某个工程时，在原浏览器打开该工程并“导出”，再在另一个浏览器“导入 JSON”；导出文件只包含当前工程，不包含整个工程库。改为3000或localhost会读到另一份项目库，不会迁移原工程。端口占用时先确认是否已有本平台服务；需要换地址时先从原地址导出工程。Windows 本环境使用 Webpack；已有 SWC 原生绑定警告可由 WASM 回退处理，以命令退出状态为准。
 
-构建目录默认是本项目内的 `.next`；可设置 `ASMR_NEXT_DIST_DIR` 使用独立构建目录。本机当前将项目内 `.next-confirmation-production` 用 NTFS junction 指向 I 盘，并显式设置 `NODE_PATH` 为本项目 `node_modules`。I 盘 exFAT 的普通文件/目录 `readlink` 返回值与 Next/NFT 预期不同，外盘构建与启动需使用 `node --require ./scripts/exfat-readlink-compat.cjs node_modules/next/dist/bin/next build --webpack` 或同样前缀的 `start`；该辅助只规范已证实非链接的错误码，真实链接和其他错误保持。不要迁移、删除仍被运行服务使用的构建目录。
+构建目录默认是本项目内的 `.next`；可设置 `ASMR_NEXT_DIST_DIR` 使用独立构建目录。原开发机曾将项目内 `.next-confirmation-production` 用 NTFS junction 指向 I 盘，并显式设置 `NODE_PATH` 为本项目 `node_modules`。I 盘 exFAT 的普通文件/目录 `readlink` 返回值与 Next/NFT 预期不同，外盘构建与启动需使用 `node --require ./scripts/exfat-readlink-compat.cjs node_modules/next/dist/bin/next build --webpack` 或同样前缀的 `start`；该辅助只规范已证实非链接的错误码，真实链接和其他错误保持。不要迁移、删除仍被运行服务使用的构建目录。
 
 ## AI 创意策划
 
@@ -90,7 +94,7 @@ D 使用原 HRTF＋近场 DVF＋房间反射方案。单声道人声在 48 kHz �
 
 包含 D 的混音不再使用旧 `target_lufs` 向上归一，保留原配方的天然近远响度差。主限幅开启时，仅对超过 −2.1 dBFS 采样峰值的整段施加双耳共同衰减；不单独抬升远处声音，也不重复 pan、距离增益和淡化。非 D 混音沿用旧行为。
 
-无需另起空间 HTTP 服务；Next 调用本地 Python。默认路径相对 `ASMR_DIRECTOR_RUNTIME_ROOT`（本机默认 `D:/CodexWorkplace/asmr_director_runtime`）：
+无需另起空间 HTTP 服务；Next 调用本地 Python。生产版路径由 `.local/deployment.json` 注入，手动开发时需设置 `ASMR_DIRECTOR_RUNTIME_ROOT` 及配套参数。原开发机样例：
 
 | 配置 | 默认位置 |
 | --- | --- |

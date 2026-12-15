@@ -1,10 +1,14 @@
 # AI ASMR Studio Handoff
 
-Last updated: 2026-12-14
+Last updated: 2026-12-15
 
 Read this first when resuming the project after context compaction or as a new AI agent. This is the high-signal handoff. For history and rationale, read `docs/project-archive.md`.
 
-## Current update — 2026-12-14 / 工作台启动、文案时长与中日语音频发布
+## Current update — 2026-12-15 / 独立生产主机部署
+
+部署分支从 `d341cac` 建立，新机从空工程开始，不迁旧库或个人录音。首先阅读 [Windows 部署手册](DEPLOYMENT.md) 及[复现记录](records/2026-12-15-production-deployment.md)。新机按实际目录生成本地配置。下文的旧机盘符、构建和声音数量只代表历史现场。新机真实 H3 视频与合片仍需验证。
+
+## Earlier update — 2026-12-14 / 工作台启动、文案时长与中日语音频发布
 
 本版从 `a9bb6ad` 起，合并归档根目录启动脚本、文案时长提示、中日语参考上传与日语切分。当前分支为 `codex/voxcpm2-product-generation`。发布核对时用根目录启动脚本启动了 3001，确认构建 `DTBA9b0qzj6BpqsRqzu7c` 和 7 个正式参考可用。原 28 项实验改动与独立 Irodori 试听记录留在本地。具体范围、验收及远端核对见[发布记录](records/2026-12-14-studio-publication.md)。
 
